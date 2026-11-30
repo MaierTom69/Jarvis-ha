@@ -349,12 +349,23 @@ class Brain:
             n = self.ha.name(eid)
             if query and query not in n.lower() and query not in eid:
                 continue
-            unit = (st.get("attributes") or {}).get("unit_of_measurement")
-            items.append({"entity_id": eid, "name": n, "state": st.get("state") + (f" {unit}" if unit else ""),
-                          "area": a or None})
+            attrs = st.get("attributes") or {}
+            unit = attrs.get("unit_of_measurement")
+            item = {"entity_id": eid, "name": n, "state": st.get("state") + (f" {unit}" if unit else ""),
+                    "area": a or None}
+            if isinstance(attrs.get("entity_id"), list) or attrs.get("is_hue_group"):
+                item["gruppe"] = True  # fasst andere Geräte zusammen
+            items.append(item)
         total = len(items)
-        return {"total": total, "entities": items[:60],
-                "hint": "Mehr als 60 Treffer, bitte genauer filtern" if total > 60 else None}
+        counts: dict[str, int] = {}
+        for it in items:
+            key = it["state"] if not any(ch.isdigit() for ch in it["state"]) else "messwert"
+            counts[key] = counts.get(key, 0) + 1
+        return {"total": total, "anzahl_nach_zustand": counts,
+                "davon_gruppen": sum(1 for it in items if it.get("gruppe")),
+                "entities": items[:60],
+                "hint": ("Für Anzahlen immer anzahl_nach_zustand verwenden, nicht selbst zählen. "
+                         + ("Mehr als 60 Treffer, bitte genauer filtern." if total > 60 else ""))}
 
     async def _call(self, args: dict, result: dict) -> dict:
         domain = (args.get("domain") or "").strip()
