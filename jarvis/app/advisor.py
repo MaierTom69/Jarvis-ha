@@ -52,6 +52,20 @@ def _entity_refs(node, out: set):
             _entity_refs(x, out)
 
 
+def _created_scenes(node, out: set):
+    """Szenen, die die Automation selbst per scene.create anlegt (existieren nur zeitweise)."""
+    if isinstance(node, dict):
+        if node.get("action", node.get("service")) == "scene.create":
+            sid = (node.get("data") or {}).get("scene_id")
+            if isinstance(sid, str):
+                out.add(f"scene.{sid}")
+        for v in node.values():
+            _created_scenes(v, out)
+    elif isinstance(node, list):
+        for x in node:
+            _created_scenes(x, out)
+
+
 def _has_key(node, key: str) -> bool:
     if isinstance(node, dict):
         return key in node or any(_has_key(v, key) for v in node.values())
@@ -209,7 +223,10 @@ class Advisor:
                 continue
             refs: set = set()
             _entity_refs(cfg, refs)
-            missing = sorted(r for r in refs if r not in self.ha.states and not r.startswith(("group.all", "all")))
+            temp_scenes: set = set()
+            _created_scenes(cfg, temp_scenes)
+            missing = sorted(r for r in refs if r not in self.ha.states and r not in temp_scenes
+                             and not r.startswith(("group.all", "all")))
             if missing:
                 res.append(self._finding("missing_entity", "error", f"„{name}“ nutzt Geräte, die es nicht mehr gibt",
                                          "Nicht gefunden: " + ", ".join(missing[:6]) +
@@ -225,8 +242,8 @@ class Advisor:
             if a["state"] == "on":
                 if not lt:
                     res.append(self._finding("never", "hint", f"„{name}“ hat noch nie ausgelöst",
-                                             "Entweder wird sie (noch) nicht gebraucht oder der Auslöser passt nicht. "
-                                             "Prüfe den Auslöser oder deaktiviere sie, wenn sie überflüssig ist.", a))
+                                             "Bei Alarmen und Warnungen ist das gut so. Sonst lohnt ein Blick auf den "
+                                             "Auslöser, vielleicht passt er nicht mehr.", a))
                 else:
                     try:
                         age = (now - datetime.fromisoformat(lt).timestamp()) / 86400
@@ -332,12 +349,13 @@ class Advisor:
             dtype = "werktags" if ts.weekday() < 5 else "am Wochenende"
             day_map = manual[(eid, state, dtype)]
             minute = ts.hour * 60 + ts.minute
-            # pro Tag nur die erste Schaltung in diese Richtung zählen
-            day_map.setdefault(ts.date(), minute)
+            # pro Tag nur die erste Schaltung in diese Richtung zählen; merken, ob ein Nutzer dahintersteht
+            day_map.setdefault(ts.date(), (minute, bool(ev.get("context_user_id"))))
         res = []
         for (eid, state, dtype), day_map in manual.items():
             n_days = len(days_by_type[dtype])
-            minutes = sorted(day_map.values())
+            minutes = sorted(m for m, _ in day_map.values())
+            by_user = sum(1 for _, u in day_map.values() if u)
             if len(minutes) < 4:
                 continue
             best = (0, 0, 0)
@@ -368,13 +386,15 @@ class Advisor:
                 "actions": [{"action": f"{dom}.{service}", "target": {"entity_id": eid}}],
                 "mode": "single",
             }
+            who = "von Hand" if by_user * 2 >= len(day_map) else \
+                "ohne erkennbaren Auslöser (am Schalter, per Fernbedienung oder durch einen Zeitplan im Gerät selbst)"
             overlap = " Achtung: Eine bestehende Automation steuert dieses Gerät bereits, prüfe, ob sie sich ergänzen." \
                 if eid in automated_targets else ""
             res.append(self._finding(
                 "pattern", "pattern", f"{name} wird {dtype} gegen {at} {verb}",
                 f"An {count} von {n_days} Tagen {dtype} hast du {name} zwischen "
                 f"{divmod(min(window), 60)[0]:02d}:{divmod(min(window), 60)[1]:02d} und "
-                f"{divmod(max(window), 60)[0]:02d}:{divmod(max(window), 60)[1]:02d} von Hand {verb}. "
+                f"{divmod(max(window), 60)[0]:02d}:{divmod(max(window), 60)[1]:02d} {who} {verb}. "
                 f"Vorschlag: eine Automation, die das {dtype} um {at} erledigt.{overlap}",
                 None, proposal, key=f"{eid}:{state}:{dtype}:{at}"))
         return res
