@@ -1,4 +1,5 @@
 """Gemini als Gehirn: Gespräch, Werkzeuge für Home Assistant, Freigaben."""
+import asyncio
 import json
 import logging
 import time
@@ -125,7 +126,8 @@ class Brain:
         self.memory = memory
         self.widgets = widgets
         self.on_change = on_change or (lambda: None)
-        self.model = opts.get("gemini_model") or "gemini-2.5-flash"
+        self.model = opts.get("gemini_model") or "gemini-3.8-flash"
+        self.fallback_model = (opts.get("gemini_fallback_model") or "").strip() or None
         self.name = opts.get("assistant_name") or "Jarvis"
         self.respect_exposed = bool(opts.get("respect_exposed_entities", True))
         key = (opts.get("gemini_api_key") or "").strip()
@@ -182,7 +184,7 @@ class Brain:
         )
         reply = ""
         for _ in range(MAX_TOOL_ROUNDS):
-            resp = await self.client.aio.models.generate_content(model=self.model, contents=contents, config=config)
+            resp = await self._generate(contents, config)
             cand = resp.candidates[0].content if resp.candidates else None
             if cand is None:
                 reply = "Dazu habe ich gerade keine Antwort bekommen."
@@ -207,6 +209,24 @@ class Brain:
         self.sessions[session] = {"history": self._trim(contents), "t": time.time()}
         result["reply"] = reply or "Erledigt."
         return result
+
+    async def _generate(self, contents, config):
+        """Ruft Gemini auf; bei Überlastung (503) oder Ratenlimit (429) mit Pause erneut, dann Ausweichmodell."""
+        models = [self.model] + ([self.fallback_model] if self.fallback_model and self.fallback_model != self.model else [])
+        last = None
+        for model in models:
+            for attempt in range(3):
+                try:
+                    return await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
+                except Exception as err:  # noqa: BLE001
+                    code = getattr(err, "code", None) or getattr(err, "status_code", None)
+                    if code not in (429, 500, 503, 504):
+                        raise
+                    last = err
+                    log.info("Gemini %s antwortet mit %s, Versuch %d", model, code, attempt + 1)
+                    if attempt < 2:
+                        await asyncio.sleep(1.5 * (attempt + 1) ** 2)
+        raise last
 
     @staticmethod
     def _trim(contents: list) -> list:

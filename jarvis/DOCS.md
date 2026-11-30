@@ -8,7 +8,8 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | Option | Bedeutung |
 |---|---|
 | `gemini_api_key` | Dein Schlüssel aus Google AI Studio (aistudio.google.com). Ohne Schlüssel läuft nur das Dashboard. |
-| `gemini_model` | Modellname, z. B. `gemini-2.5-flash`. Wenn Jarvis meldet, dass das Modell nicht existiert, trag ein aktuelles Flash-Modell aus AI Studio ein. |
+| `gemini_fallback_model` | Optional: Ausweichmodell, wenn das Hauptmodell überlastet ist. |
+| `gemini_model` | Modellname, z. B. `gemini-3.8-flash`. Wenn Jarvis meldet, dass das Modell nicht existiert, trag ein aktuelles Flash-Modell aus AI Studio ein. |
 | `assistant_name` | Name und Anrede, Standard „Jarvis“. |
 | `respect_exposed_entities` | `true` (empfohlen): Jarvis sieht und schaltet nur Entitäten, die unter *Einstellungen → Sprachassistenten → Entitäten freigeben* für Assist freigegeben sind. |
 | `favorite_entities` | Liste der Geräte für die Geräte-Karte, z. B. `light.wohnzimmer`. Leer = automatische Auswahl. |

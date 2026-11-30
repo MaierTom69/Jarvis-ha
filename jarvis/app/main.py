@@ -203,6 +203,8 @@ class App:
         msg = str(err)
         if "API key" in msg or "PERMISSION_DENIED" in msg or "401" in msg:
             return "Gemini lehnt den API-Schlüssel ab. Bitte prüf ihn in der Add-on-Konfiguration."
+        if "503" in msg or "UNAVAILABLE" in msg or "high demand" in msg:
+            return "Gemini ist gerade überlastet. Versuch es bitte gleich noch einmal."
         if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
             return "Das Gemini-Kontingent ist gerade erschöpft. Versuch es gleich noch einmal."
         if "404" in msg or "NOT_FOUND" in msg:
