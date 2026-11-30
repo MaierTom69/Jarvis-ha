@@ -16,6 +16,22 @@ from ha import HAClient
 from store import Memory, Widgets
 from voice import Voice, VoiceError
 
+def _load_s6_environment():
+    """s6-overlay (HA-Basis-Image) startet Programme mit bereinigter Umgebung.
+    Die Container-Variablen (u. a. SUPERVISOR_TOKEN) liegen dann als Dateien hier."""
+    env_dir = Path("/run/s6/container_environment")
+    if not env_dir.is_dir():
+        return
+    for f in env_dir.iterdir():
+        if f.is_file() and f.name not in os.environ:
+            try:
+                os.environ[f.name] = f.read_text()
+            except OSError:
+                pass
+
+
+_load_s6_environment()
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("jarvis")
 
