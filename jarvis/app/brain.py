@@ -231,7 +231,7 @@ class Brain:
         models = [self.model] + ([self.fallback_model] if self.fallback_model and self.fallback_model != self.model else [])
         last = None
         for model in models:
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
                     return await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
                 except Exception as err:  # noqa: BLE001
@@ -240,8 +240,10 @@ class Brain:
                         raise
                     last = err
                     log.info("Gemini %s antwortet mit %s, Versuch %d", model, code, attempt + 1)
-                    if attempt < 2:
-                        await asyncio.sleep(1.5 * (attempt + 1) ** 2)
+                    if code == 429:
+                        break  # Kontingent erschöpft: nicht weiter belasten, gleich Ausweichmodell
+                    if attempt == 0:
+                        await asyncio.sleep(1)
         raise last
 
     @staticmethod
