@@ -36,3 +36,11 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 - Gemerkte Einträge liegen im Datenordner des Add-ons (`memory.json`) und sind in Backups des Add-ons enthalten.
 - Bei jeder Anfrage werden alle Einträge als Kontext an Gemini geschickt. Speichere dort keine Passwörter oder Codes.
 - Höchstens 100 Einträge à 300 Zeichen. Löschen jederzeit im HUD oder per Sprache.
+
+## Automations-Berater
+
+- Liest Automationen, deren letzte Abläufe und das Logbuch (21 Tage) von Licht, Schaltern, Lüftern, Rollläden und Medienplayern.
+- Als „von Hand“ zählt jede Schaltung, die nicht von einer Automation, einem Skript oder einer Szene ausgelöst wurde.
+- „Übernehmen“ legt eine neue Automation mit dem Präfix „Jarvis:“ an. Sie lässt sich wie jede andere bearbeiten oder löschen.
+- Für die KI-Hinweise werden die Konfigurationen der aktiven Automationen (gekürzt) an Gemini geschickt.
+- „Ablehnen“ blendet einen Vorschlag dauerhaft aus, „Später“ bis zur nächsten Analyse.

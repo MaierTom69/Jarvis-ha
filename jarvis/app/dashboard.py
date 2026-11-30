@@ -96,6 +96,7 @@ class Dashboard:
         self.ha = ha
         self.opts = opts
         self.widgets = widgets
+        self.advisor = None
         self._hist: dict[str, dict] = {}
         self.sys = SystemStats()
         self._sys_cache = self.sys.read()
@@ -313,4 +314,5 @@ class Dashboard:
             "satellites": self.satellites(),
             "widgets": await self.custom_widgets(),
             "memory": brain.memory.items if brain.memory else [],
+            "advisor": self.advisor.summary() if self.advisor else None,
         }

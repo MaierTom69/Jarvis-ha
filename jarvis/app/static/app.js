@@ -55,6 +55,7 @@
     mirrorSatellites(sats);
 
     renderWidgets(d.widgets || []);
+    renderAdvisor(d.advisor);
     renderMemory(d.memory || []);
 
     $('calcard').hidden = !d.calendar.length;
@@ -119,6 +120,43 @@
   $('widgets').addEventListener('click', async e => {
     const b = e.target.closest('[data-del]'); if (!b) return;
     try { await fetch('api/widgets/' + encodeURIComponent(b.dataset.del), {method: 'DELETE'}); } catch (err) { addMsg('j', 'Entfernen fehlgeschlagen.', true); }
+  });
+
+
+  // ---------- Automations-Berater ----------
+  const KIND = {broken: 'Fehler', missing_entity: 'Fehler', trace_error: 'Fehler', duplicate: 'Doppelung', mode: 'Verbesserung', device_id: 'Hinweis', never: 'Hinweis', stale: 'Hinweis', pattern: 'Gewohnheit erkannt', ai: 'KI-Hinweis'};
+  function yamlish(o, ind = '') {
+    if (Array.isArray(o)) return o.map(x => typeof x === 'object' ? `${ind}- ${yamlish(x, ind + '  ').trimStart()}` : `${ind}- ${x}`).join('\n');
+    if (o && typeof o === 'object') return Object.entries(o).map(([k, v]) => typeof v === 'object' ? `${ind}${k}:\n${yamlish(v, ind + '  ')}` : `${ind}${k}: ${v}`).join('\n');
+    return String(o);
+  }
+  function renderAdvisor(a) {
+    if (!a) { $('advcard').hidden = true; return; }
+    $('advcard').hidden = false;
+    $('advinfo').textContent = a.last_run ? `${a.open} offen · zuletzt ${new Date(a.last_run * 1000).toLocaleString('de-DE', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})}` : 'noch nicht gelaufen';
+    $('advstate').textContent = a.running ? 'Analysiere … das kann eine Minute dauern.' : 'Läuft automatisch jeden Sonntag gegen 3 Uhr.';
+    $('advrun').disabled = !!a.running;
+    $('adv').innerHTML = a.findings.length ? a.findings.map(f => {
+      const edit = f.automation_id ? `<a class="btn" href="/config/automation/edit/${encodeURIComponent(f.automation_id)}" target="_top">In HA öffnen</a>` : '';
+      const btns = f.status === 'applied' ? `<span class="hint">Übernommen</span>`
+        : (f.proposal ? `<button class="btn p" data-a="apply" data-f="${esc(f.id)}">Übernehmen</button>` : edit + `<button class="btn" data-a="done" data-f="${esc(f.id)}">Erledigt</button>`)
+          + `<button class="btn" data-a="later" data-f="${esc(f.id)}">Später</button><button class="btn" data-a="dismissed" data-f="${esc(f.id)}">Ablehnen</button>`;
+      const prop = f.proposal && f.status !== 'applied' ? `<details><summary>Vorgeschlagene Automation ansehen</summary><pre>${esc(yamlish(f.proposal))}</pre></details>` : '';
+      return `<div class="sug sv-${esc(f.severity)}${f.status === 'applied' ? ' applied' : ''}"><div class="k">${esc(KIND[f.kind] || f.kind)}${f.new && f.status === 'open' ? '<span class="newb">neu</span>' : ''}</div><div class="tt">${esc(f.title)}</div><div class="d">${esc(f.detail)}</div>${prop}<div class="row">${btns}</div></div>`;
+    }).join('') : `<p class="empty">${a.last_run ? 'Alles in Ordnung, keine offenen Vorschläge.' : 'Die erste Analyse startet automatisch kurz nach dem Start, oder tippe auf „Jetzt analysieren“.'}</p>`;
+  }
+  $('advrun').addEventListener('click', async () => { try { await post('api/advisor/run', {}); } catch (err) { addMsg('j', 'Analyse konnte nicht starten.', true); } });
+  $('adv').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-a]'); if (!b || !dash) return;
+    const f = dash.advisor.findings.find(x => x.id === b.dataset.f); if (!f) return;
+    if (b.dataset.a === 'apply') {
+      const ok = await confirmBox(`Neue Automation „${f.proposal.alias}“ in Home Assistant anlegen? Bestehende Automationen bleiben unverändert.`, 60);
+      if (!ok) return;
+      try { const r = await post(`api/advisor/${encodeURIComponent(f.id)}/apply`, {}); addMsg('j', r.message, !r.ok); }
+      catch (err) { addMsg('j', 'Übernehmen fehlgeschlagen: ' + err.message, true); }
+    } else {
+      try { await post(`api/advisor/${encodeURIComponent(f.id)}/status`, {status: b.dataset.a}); } catch (err) { addMsg('j', 'Speichern fehlgeschlagen.', true); }
+    }
   });
 
   // ---------- Gedächtnis ----------
@@ -315,7 +353,7 @@
     finally { $('send').disabled = false; setTimeout(() => setMode('idle'), 2500); }
   }
   $('ask').addEventListener('submit', e => { e.preventDefault(); const v = $('q').value; $('q').value = ''; send(v); });
-  const sugs = ['Welche Lichter sind gerade an?', 'Zeig mir die Temperaturen aller Räume als Balken', 'Merk dir: Ich mag abends warmweißes Licht', 'Was weißt du über mich?'];
+  const sugs = ['Welche Lichter sind gerade an?', 'Zeig mir die Temperaturen aller Räume als Balken', 'Merk dir: Ich mag abends warmweißes Licht', 'Was schlägt der Automations-Berater vor?'];
   $('sugs').innerHTML = sugs.map(s => `<button type="button">${esc(s)}</button>`).join('');
   $('sugs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) send(b.textContent); });
   $('corebtn').onclick = () => (mode === 'listen' ? stopRec() : mode === 'idle' ? startRec() : null);

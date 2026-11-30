@@ -21,6 +21,7 @@ class HAClient:
         self.areas: dict[str, str] = {}
         self.entity_area: dict[str, str] = {}
         self.exposed: set[str] | None = None
+        self.time_zone: str | None = None
         self.connected = asyncio.Event()
         self._listeners: list = []
         self._ws = None
@@ -108,6 +109,11 @@ class HAClient:
             q.put_nowait({"type": "error", "data": {"message": "Verbindung zu Home Assistant verloren"}})
 
     async def _load_all(self):
+        try:
+            cfg = await self.command({"type": "get_config"})
+            self.time_zone = cfg.get("time_zone")
+        except Exception:  # noqa: BLE001
+            pass
         states = await self.command({"type": "get_states"})
         self.states = {s["entity_id"]: s for s in states}
         areas = await self.command({"type": "config/area_registry/list"})
@@ -186,6 +192,22 @@ class HAClient:
                                     timeout=aiohttp.ClientTimeout(total=20)) as resp:
             resp.raise_for_status()
             return await resp.json()
+
+    async def rest_post(self, path: str, body: dict):
+        headers = {"Authorization": f"Bearer {self.token}"}
+        async with self.session.post(self.rest_url + path, headers=headers, json=body,
+                                     timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"HTTP {resp.status}: {(await resp.text())[:200]}")
+            return await resp.json(content_type=None)
+
+    def now(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        try:
+            return datetime.now(ZoneInfo(self.time_zone)) if self.time_zone else datetime.now().astimezone()
+        except Exception:  # noqa: BLE001
+            return datetime.now().astimezone()
 
     # ---------- Hilfen ----------
     def on_change(self, callback):

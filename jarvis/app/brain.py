@@ -86,6 +86,12 @@ TOOLS = [types.Tool(function_declarations=[
             "hours": {"type": "INTEGER", "description": "Nur für history: Zeitraum in Stunden (1–168)"},
         }, ["title", "kind", "entity_ids"])),
     types.FunctionDeclaration(
+        name="automation_advice",
+        description=("Liefert die aktuellen Vorschläge des Automations-Beraters (Fehler, Doppelungen, erkannte "
+                     "Gewohnheiten). Mit run=true wird vorher neu analysiert (dauert etwas). Übernehmen kann der "
+                     "Nutzer Vorschläge nur selbst im HUD."),
+        parameters=_obj({"run": {"type": "BOOLEAN"}})),
+    types.FunctionDeclaration(
         name="delete_widget",
         description="Entfernt ein eigenes Widget aus dem HUD (per Titel).",
         parameters=_obj({"title": {"type": "STRING"}}, ["title"])),
@@ -127,6 +133,7 @@ class Brain:
         self.memory = memory
         self.widgets = widgets
         self.on_change = on_change or (lambda: None)
+        self.advisor = None
         self.model = opts.get("gemini_model") or "gemini-3.8-flash"
         self.fallback_model = (opts.get("gemini_fallback_model") or "").strip() or None
         self.name = opts.get("assistant_name") or "Jarvis"
@@ -166,7 +173,7 @@ class Brain:
 
     def _system(self, area: str | None = None, voice: bool = False) -> str:
         days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-        dt = datetime.now()
+        dt = self.ha.now()
         now = f"{days[dt.weekday()]}, {dt.strftime('%d.%m.%Y, %H:%M')} Uhr"
         rooms = ", ".join(sorted(set(self.ha.areas.values()))) or "unbekannt"
         return (
@@ -301,6 +308,12 @@ class Brain:
             w = self.widgets.upsert(args.get("title", ""), args.get("kind", "values"), ents, args.get("hours") or 24)
             self.on_change()
             return {"status": "ok", "widget": w["title"], "ignoriert": missing or None}
+        if name == "automation_advice" and self.advisor is not None:
+            summary = await self.advisor.run() if args.get("run") else self.advisor.summary()
+            return {"letzte_analyse": summary["last_run"], "offen": summary["open"],
+                    "vorschlaege": [{"titel": f["title"], "art": f["kind"], "details": f["detail"][:300]}
+                                    for f in summary["findings"] if f["status"] == "open"][:10],
+                    "hinweis": "Übernehmen geht im HUD unter Automations-Berater."}
         if name == "delete_widget" and self.widgets is not None:
             ok = self.widgets.remove(args.get("title", ""))
             if ok:

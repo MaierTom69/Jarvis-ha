@@ -13,6 +13,7 @@ import bootstrap
 from brain import CONTROL_DOMAINS, Approvals, Brain
 from dashboard import Dashboard
 from ha import HAClient
+from advisor import Advisor
 from store import Memory, Widgets
 from voice import Voice, VoiceError
 
@@ -96,12 +97,17 @@ class App:
         self.brain = Brain(self.ha, self.approvals, self.opts, self.memory, self.widgets,
                            on_change=lambda: self._schedule_push(0.3))
         self.dash = Dashboard(self.ha, self.opts, self.widgets)
+        self.advisor = Advisor(self.ha, self.brain, bootstrap.DATA_DIR / "advisor.json",
+                               on_change=lambda: self._schedule_push(0.3))
+        self.brain.advisor = self.advisor
+        self.dash.advisor = self.advisor
         self.voice = Voice(self.ha, self.opts.get("voice_pipeline", ""))
         self.ha.on_change(self._on_change)
         self.integration = "disabled"
         if self.opts.get("install_integration", True):
             self.integration = bootstrap.install_integration()
         self.tasks = [asyncio.create_task(self.ha.run()), asyncio.create_task(self._system_loop()),
+                      asyncio.create_task(self.advisor.schedule_loop()),
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
         if not self.brain.ready:
             log.warning("Kein Gemini-API-Schlüssel konfiguriert, der Chat ist deaktiviert")
@@ -274,6 +280,17 @@ class App:
         self._schedule_push(0)
         return web.json_response({"ok": ok})
 
+    async def advisor_run(self, request):
+        asyncio.create_task(self.advisor.run(notify=False))
+        return web.json_response({"ok": True})
+
+    async def advisor_apply(self, request):
+        return web.json_response(await self.advisor.apply(request.match_info["fid"]))
+
+    async def advisor_status(self, request):
+        body = await request.json()
+        return web.json_response({"ok": self.advisor.set_status(request.match_info["fid"], str(body.get("status")))})
+
     async def chat_reset(self, request):
         self.brain.reset("hud")
         return web.json_response({"ok": True})
@@ -346,6 +363,9 @@ def main():
         web.post("/api/memory", a.memory_add),
         web.delete("/api/memory/{memory_id}", a.memory_delete),
         web.delete("/api/widgets/{widget_id}", a.widget_delete),
+        web.post("/api/advisor/run", a.advisor_run),
+        web.post("/api/advisor/{fid}/apply", a.advisor_apply),
+        web.post("/api/advisor/{fid}/status", a.advisor_status),
         web.get("/api/conversation/ping", a.conversation_ping),
         web.post("/api/conversation", a.conversation),
         web.static("/static", STATIC),

@@ -3,7 +3,7 @@
 Eigenes Home-Assistant-Add-on: HUD-Dashboard und Haus-Assistent mit Google Gemini,
 gebaut für den Raspberry Pi 5.
 
-## Stand: Etappe 3
+## Stand: Etappe 4
 
 - HUD mit animiertem Kern, Räumen (Temperatur, Luftfeuchte), Geräten mit Schaltern,
   Systemstatus des Pi, Wetter, Kalender und optionalem Stromverbrauch, alles live
@@ -22,7 +22,13 @@ gebaut für den Raspberry Pi 5.
 - **Neu (Etappe 3):** Eigene Widgets per Sprache: Werte, Balken, Schalter oder Verlaufskurven,
   z. B. „Zeig mir die Temperaturen aller Räume als Balken“. Entfernen per × oder „Lösch das Widget …“.
 
-Geplant: Etappe 4 Automations-Berater und Lernen aus Gewohnheiten.
+- **Neu (Etappe 4):** Automations-Berater. Läuft sonntags gegen 3 Uhr (und auf Knopfdruck) und findet:
+  Automationen, die nicht laden oder mit Fehler abbrechen, Verweise auf nicht mehr vorhandene Geräte,
+  Überschneidungen, Modus „single“ bei Bewegungslicht, Geräte-IDs statt Entitäten, nie oder lange nicht
+  gelaufene Automationen sowie wiederkehrende Handgriffe aus dem Logbuch der letzten 21 Tage
+  (z. B. „Küchenlicht werktags gegen 18:30 von Hand an“). Dazu bis zu 5 KI-Hinweise von Gemini.
+  Gewohnheiten lassen sich per Klick als **neue** Automation übernehmen. Bestehende Automationen
+  verändert Jarvis nie, dafür gibt es „In HA öffnen“. Neue Vorschläge melden sich als Benachrichtigung.
 
 ## Installation auf dem Raspberry Pi (lokales Add-on)
 
@@ -73,6 +79,7 @@ jarvis/
   app/voice.py       Spracherkennung und Sprachausgabe über die Assist-Pipeline
   app/bootstrap.py   Schlüssel, Installation der Integration, Discovery
   app/store.py       Gedächtnis und eigene Widgets (JSON im Add-on-Datenordner)
+  app/advisor.py     Automations-Berater (Prüfungen, Gewohnheiten, KI-Hinweise)
   app/integration/jarvis/   Home-Assistant-Integration (Gesprächsagent)
   app/static/        HUD (HTML, CSS, JavaScript)
 tests/               Tests der Integration (pytest-homeassistant-custom-component)
