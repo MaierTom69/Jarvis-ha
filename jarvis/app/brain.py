@@ -134,6 +134,22 @@ class Brain:
         self.client = genai.Client(api_key=key) if key else None
         self.sessions: dict[str, dict] = {}
 
+    async def log_models(self):
+        """Schreibt die für diesen Schlüssel verfügbaren Gemini-Modelle ins Log (Hilfe bei der Modellwahl)."""
+        if not self.client:
+            return
+        try:
+            names = []
+            async for m in await self.client.aio.models.list():
+                actions = getattr(m, "supported_actions", None) or []
+                if not actions or "generateContent" in actions:
+                    names.append((m.name or "").removeprefix("models/"))
+            flash = sorted(n for n in names if "flash" in n)
+            log.info("Verfügbare Gemini-Modelle (Flash): %s", ", ".join(flash) or "keine")
+            log.info("Alle Gemini-Modelle: %s", ", ".join(sorted(names)))
+        except Exception as err:  # noqa: BLE001
+            log.info("Modellliste nicht abrufbar: %s", err)
+
     @property
     def ready(self) -> bool:
         return self.client is not None

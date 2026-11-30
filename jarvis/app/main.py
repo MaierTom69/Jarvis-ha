@@ -105,6 +105,9 @@ class App:
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
         if not self.brain.ready:
             log.warning("Kein Gemini-API-Schlüssel konfiguriert, der Chat ist deaktiviert")
+        else:
+            log.info("Gemini-Modell: %s, Ausweichmodell: %s", self.brain.model, self.brain.fallback_model or "keins")
+            self.tasks.append(asyncio.create_task(self.brain.log_models()))
 
     async def cleanup(self, app):
         for t in self.tasks:
