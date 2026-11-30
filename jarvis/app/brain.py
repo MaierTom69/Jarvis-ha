@@ -92,6 +92,13 @@ TOOLS = [types.Tool(function_declarations=[
                      "Nutzer Vorschläge nur selbst im HUD."),
         parameters=_obj({"run": {"type": "BOOLEAN"}})),
     types.FunctionDeclaration(
+        name="announce",
+        description=("Macht eine gesprochene Durchsage über einen Lautsprecher im Haus (z. B. HomePod, Küche, Garten). "
+                     "Nur wenn der Nutzer das ausdrücklich möchte, z. B. 'Sag in der Küche, dass das Essen fertig ist'. "
+                     "speaker ist ein Raum- oder Gerätename; leer = Standardlautsprecher."),
+        parameters=_obj({"message": {"type": "STRING", "description": "Der Text, so wie er gesprochen werden soll"},
+                         "speaker": {"type": "STRING"}}, ["message"])),
+    types.FunctionDeclaration(
         name="delete_widget",
         description="Entfernt ein eigenes Widget aus dem HUD (per Titel).",
         parameters=_obj({"title": {"type": "STRING"}}, ["title"])),
@@ -134,6 +141,7 @@ class Brain:
         self.widgets = widgets
         self.on_change = on_change or (lambda: None)
         self.advisor = None
+        self.speakers = None
         self.model = opts.get("gemini_model") or "gemini-3.8-flash"
         self.fallback_model = (opts.get("gemini_fallback_model") or "").strip() or None
         self.name = opts.get("assistant_name") or "Jarvis"
@@ -314,6 +322,10 @@ class Brain:
                     "vorschlaege": [{"titel": f["title"], "art": f["kind"], "details": f["detail"][:300]}
                                     for f in summary["findings"] if f["status"] == "open"][:10],
                     "hinweis": "Übernehmen geht im HUD unter Automations-Berater."}
+        if name == "announce" and self.speakers is not None:
+            eid = await self.speakers.announce(args.get("message", ""), args.get("speaker"))
+            result["actions"].append({"entity_id": eid, "service": "tts.speak"})
+            return {"status": "ok", "lautsprecher": self.ha.name(eid)}
         if name == "delete_widget" and self.widgets is not None:
             ok = self.widgets.remove(args.get("title", ""))
             if ok:

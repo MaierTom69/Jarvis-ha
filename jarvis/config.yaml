@@ -1,5 +1,5 @@
 name: Jarvis
-version: "0.4.1"
+version: "0.5.0"
 slug: jarvis
 description: Persönlicher Sprachassistent mit HUD-Dashboard und Google Gemini
 url: https://github.com/einsatzzentraleneuoetting-lgtm/jarvis-ha
@@ -30,6 +30,11 @@ options:
   energy_entity: ""
   voice_pipeline: ""
   install_integration: true
+  default_speaker: ""
+  speakers: []
+  hud_reply_speaker: ""
+  tts_entity: tts.piper
+  tts_voice: de_DE-thorsten-medium
 schema:
   gemini_api_key: password
   gemini_model: str
@@ -43,3 +48,9 @@ schema:
   energy_entity: str?
   voice_pipeline: str?
   install_integration: bool
+  default_speaker: str?
+  speakers:
+    - str
+  hud_reply_speaker: str?
+  tts_entity: str
+  tts_voice: str?

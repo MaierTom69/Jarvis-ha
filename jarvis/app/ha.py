@@ -20,6 +20,7 @@ class HAClient:
         self.states: dict[str, dict] = {}
         self.areas: dict[str, str] = {}
         self.entity_area: dict[str, str] = {}
+        self.entity_platform: dict[str, str] = {}
         self.exposed: set[str] | None = None
         self.time_zone: str | None = None
         self.connected = asyncio.Event()
@@ -122,6 +123,7 @@ class HAClient:
         dev_area = {d["id"]: d.get("area_id") for d in devices}
         entities = await self.command({"type": "config/entity_registry/list"})
         mapping = {}
+        self.entity_platform = {e["entity_id"]: e.get("platform") for e in entities}
         for e in entities:
             area = e.get("area_id") or dev_area.get(e.get("device_id"))
             if area:

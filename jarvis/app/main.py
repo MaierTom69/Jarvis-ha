@@ -14,6 +14,7 @@ from brain import CONTROL_DOMAINS, Approvals, Brain
 from dashboard import Dashboard
 from ha import HAClient
 from advisor import Advisor
+from speakers import Speakers, log_wake_words
 from store import Memory, Widgets
 from voice import Voice, VoiceError
 
@@ -100,6 +101,9 @@ class App:
         self.advisor = Advisor(self.ha, self.brain, bootstrap.DATA_DIR / "advisor.json",
                                on_change=lambda: self._schedule_push(0.3))
         self.brain.advisor = self.advisor
+        self.speakers = Speakers(self.ha, self.opts)
+        self.brain.speakers = self.speakers
+        self.hud_speaker = (self.opts.get("hud_reply_speaker") or "").strip() or None
         self.dash.advisor = self.advisor
         self.voice = Voice(self.ha, self.opts.get("voice_pipeline", ""))
         self.ha.on_change(self._on_change)
@@ -108,6 +112,7 @@ class App:
             self.integration = bootstrap.install_integration()
         self.tasks = [asyncio.create_task(self.ha.run()), asyncio.create_task(self._system_loop()),
                       asyncio.create_task(self.advisor.schedule_loop()),
+                      asyncio.create_task(log_wake_words(self.ha)),
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
         if not self.brain.ready:
             log.warning("Kein Gemini-API-Schlüssel konfiguriert, der Chat ist deaktiviert")
@@ -238,7 +243,10 @@ class App:
         result = await self._ask(text, session="hud", voice=True)
         audio = None
         try:
-            audio = await self.voice.speak(result["reply"])
+            if self.hud_speaker:
+                await self.speakers.announce(result["reply"], self.hud_speaker)
+            else:
+                audio = await self.voice.speak(result["reply"])
         except Exception as err:  # noqa: BLE001
             log.warning("Sprachausgabe fehlgeschlagen: %s", err)
         return web.json_response({**result, "text": text, "audio": f"api/audio/{audio}" if audio else None})

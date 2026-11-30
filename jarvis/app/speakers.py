@@ -1,0 +1,69 @@
+"""Durchsagen: Jarvis spricht über Lautsprecher im Haus (HomePod, Sonos, WiiM … über tts.speak)."""
+import logging
+
+log = logging.getLogger("jarvis.speakers")
+
+MAX_LEN = 400
+
+
+class Speakers:
+    def __init__(self, ha, opts: dict):
+        self.ha = ha
+        self.tts_entity = (opts.get("tts_entity") or "tts.piper").strip()
+        self.voice = (opts.get("tts_voice") or "de_DE-thorsten-medium").strip()
+        self.language = (opts.get("tts_language") or "de_DE").strip()
+        self.default = (opts.get("default_speaker") or "").strip() or None
+        self.allowed = [e for e in (opts.get("speakers") or []) if e]
+
+    def candidates(self) -> list[str]:
+        """Erlaubte Lautsprecher. Ohne Liste: alle Medienplayer, Music Assistant bevorzugt."""
+        if self.allowed:
+            return [e for e in self.allowed if e in self.ha.states]
+        players = [e for e, st in self.ha.states.items() if e.startswith("media_player.")
+                   and st.get("state") != "unavailable"]
+        return sorted(players, key=lambda e: (self.ha.entity_platform.get(e) != "music_assistant", e))
+
+    def describe(self) -> list[dict]:
+        return [{"entity_id": e, "name": self.ha.name(e), "raum": self.ha.area_name(e)} for e in self.candidates()]
+
+    def resolve(self, wanted: str | None) -> str | None:
+        cands = self.candidates()
+        if not wanted:
+            return self.default if self.default in self.ha.states else (cands[0] if len(cands) == 1 else None)
+        w = wanted.strip().lower()
+        if w in cands:
+            return w
+        for e in cands:  # Raumname oder Gerätename
+            if w == (self.ha.area_name(e) or "").lower() or w == self.ha.name(e).lower():
+                return e
+        for e in cands:
+            if w in (self.ha.area_name(e) or "").lower() or w in self.ha.name(e).lower():
+                return e
+        return None
+
+    async def announce(self, message: str, speaker: str | None = None) -> str:
+        message = " ".join(str(message).split())[:MAX_LEN]
+        if not message:
+            raise ValueError("Leere Durchsage")
+        eid = self.resolve(speaker)
+        if not eid:
+            raise ValueError("Lautsprecher nicht gefunden. Verfügbar: " +
+                             ", ".join(f"{d['name']} ({d['raum'] or 'ohne Raum'})" for d in self.describe()[:10]))
+        data = {"media_player_entity_id": eid, "message": message, "language": self.language, "cache": True}
+        if self.voice:
+            data["options"] = {"voice": self.voice}
+        await self.ha.call_service("tts", "speak", self.tts_entity, data)
+        log.info("Durchsage auf %s: %s", eid, message[:60])
+        return eid
+
+
+async def log_wake_words(ha):
+    """Schreibt die verfügbaren Wake-Words ins Log (Hilfe beim Einrichten der Pipeline)."""
+    await ha.connected.wait()
+    for eid in sorted(e for e in ha.states if e.startswith("wake_word.")):
+        try:
+            res = await ha.command({"type": "wake_word/info", "entity_id": eid})
+            words = [f"{w.get('id')} ({w.get('name')})" for w in (res or {}).get("wake_words", [])]
+            log.info("Wake-Words von %s: %s", eid, ", ".join(words) or "keine")
+        except Exception as err:  # noqa: BLE001
+            log.info("Wake-Words von %s nicht lesbar: %s", eid, err)

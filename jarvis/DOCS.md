@@ -17,6 +17,10 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | `calendar_entity` | Kalender für „Heute“, leer = erster gefundener. |
 | `energy_entity` | Optional: Sensor mit dem Tagesverbrauch in kWh, z. B. aus dem Stromzähler. |
 | `voice_pipeline` | Name der Sprach-Pipeline für das Mikrofon im HUD (Spracherkennung und -ausgabe). Leer = bevorzugte Pipeline. |
+| `default_speaker` | Lautsprecher für Durchsagen ohne Raumangabe, z. B. `media_player.wohnzimmer_2` (HomePod über Music Assistant). |
+| `speakers` | Optional: nur diese Lautsprecher für Durchsagen erlauben. Leer = alle Medienplayer. |
+| `hud_reply_speaker` | Optional: Antworten aufs Sprechen im HUD auf diesem Lautsprecher statt im Browser abspielen (z. B. Wandtablet ohne Lautsprecher). |
+| `tts_entity` / `tts_voice` | Sprachausgabe für Durchsagen, Standard Piper mit der Stimme `de_DE-thorsten-medium`. |
 | `install_integration` | Kopiert die Integration „Jarvis“ nach `custom_components` (danach HA neu starten). |
 
 ## Sicherheit
@@ -44,3 +48,11 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 - „Übernehmen“ legt eine neue Automation mit dem Präfix „Jarvis:“ an. Sie lässt sich wie jede andere bearbeiten oder löschen.
 - Für die KI-Hinweise werden die Konfigurationen der aktiven Automationen (gekürzt) an Gemini geschickt.
 - „Ablehnen“ blendet einen Vorschlag dauerhaft aus, „Später“ bis zur nächsten Analyse.
+
+## Durchsagen und Wake-Word
+
+- „Jarvis, sag in der Küche, dass das Essen fertig ist“ spricht den Satz auf dem Lautsprecher in der Küche.
+  Über Music Assistant wird laufende Musik dabei kurz leiser und läuft danach weiter.
+- Beim Start schreibt Jarvis die verfügbaren Wake-Words (openWakeWord) ins Log, z. B. für „Hey Jarvis“.
+- Ein HomePod kann nicht zuhören, nur sprechen. Für „Hey Jarvis“ braucht es einen Voice-Satelliten
+  (z. B. Home Assistant Voice Preview Edition). Dort „Hey Jarvis“ als Aktivierungswort und den Assistenten „Jarvis“ wählen.

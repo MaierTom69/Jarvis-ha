@@ -29,6 +29,8 @@ gebaut für den Raspberry Pi 5.
   (z. B. „Küchenlicht werktags gegen 18:30 von Hand an“). Dazu bis zu 5 KI-Hinweise von Gemini.
   Gewohnheiten lassen sich per Klick als **neue** Automation übernehmen. Bestehende Automationen
   verändert Jarvis nie, dafür gibt es „In HA öffnen“. Neue Vorschläge melden sich als Benachrichtigung.
+- **Neu (0.5):** Durchsagen auf Lautsprechern im Haus (HomePod, Küche, Garten) per Sprache:
+  „Sag in der Küche, dass das Essen fertig ist“.
 
 ## Installation auf dem Raspberry Pi (lokales Add-on)
 
