@@ -1,0 +1,37 @@
+# Jarvis
+
+Jarvis ist ein persönlicher Haus-Assistent mit eigenem HUD-Dashboard. Er nutzt Google Gemini
+als Gehirn und liest und steuert dein Zuhause über Home Assistant.
+
+## Konfiguration
+
+| Option | Bedeutung |
+|---|---|
+| `gemini_api_key` | Dein Schlüssel aus Google AI Studio (aistudio.google.com). Ohne Schlüssel läuft nur das Dashboard. |
+| `gemini_model` | Modellname, z. B. `gemini-2.5-flash`. Wenn Jarvis meldet, dass das Modell nicht existiert, trag ein aktuelles Flash-Modell aus AI Studio ein. |
+| `assistant_name` | Name und Anrede, Standard „Jarvis“. |
+| `respect_exposed_entities` | `true` (empfohlen): Jarvis sieht und schaltet nur Entitäten, die unter *Einstellungen → Sprachassistenten → Entitäten freigeben* für Assist freigegeben sind. |
+| `favorite_entities` | Liste der Geräte für die Geräte-Karte, z. B. `light.wohnzimmer`. Leer = automatische Auswahl. |
+| `weather_entity` | Wetter-Entität, leer = erste gefundene. |
+| `calendar_entity` | Kalender für „Heute“, leer = erster gefundener. |
+| `energy_entity` | Optional: Sensor mit dem Tagesverbrauch in kWh, z. B. aus dem Stromzähler. |
+| `voice_pipeline` | Name der Sprach-Pipeline für das Mikrofon im HUD (Spracherkennung und -ausgabe). Leer = bevorzugte Pipeline. |
+| `install_integration` | Kopiert die Integration „Jarvis“ nach `custom_components` (danach HA neu starten). |
+
+## Sicherheit
+
+- Die Integration spricht das Add-on mit einem zufälligen Schlüssel an (gespeichert im Add-on, sichtbar im HUD unter „Einrichtung“).
+- Will jemand per Sprachgerät ein Schloss öffnen, muss das im HUD bestätigt werden. Ist kein HUD offen, verfällt die Anfrage nach 30 Sekunden.
+- Das HUD ist nur über Home Assistant (Ingress) erreichbar, also nur für angemeldete Nutzer.
+- Schlösser und Alarmanlagen schaltet Jarvis nie selbst: Es erscheint immer ein Bestätigungsdialog.
+  Ohne Antwort innerhalb von 30 Sekunden gilt das als abgelehnt.
+- Jarvis darf nur diese Bereiche schalten: Licht, Schalter, Lüfter, Rollläden, Klima, Medien, Szenen,
+  Skripte, Helfer-Schalter, Luftbefeuchter, Saugroboter, Taster, Schlösser (mit Freigabe).
+- Gesprächsinhalte und die Namen und Zustände der abgefragten Geräte werden an Google Gemini gesendet.
+  Im kostenlosen Tarif darf Google Eingaben zur Verbesserung seiner Dienste verwenden.
+
+## Gedächtnis und Datenschutz
+
+- Gemerkte Einträge liegen im Datenordner des Add-ons (`memory.json`) und sind in Backups des Add-ons enthalten.
+- Bei jeder Anfrage werden alle Einträge als Kontext an Gemini geschickt. Speichere dort keine Passwörter oder Codes.
+- Höchstens 100 Einträge à 300 Zeichen. Löschen jederzeit im HUD oder per Sprache.

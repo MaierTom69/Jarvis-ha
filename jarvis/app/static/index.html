@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jarvis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo"><span id="aname">JARVIS</span><small>Haus-Assistent</small></div>
+  <div class="chips">
+    <span class="chip" id="clock">--:--</span>
+    <span class="chip" id="weather" hidden></span>
+    <span class="chip" id="hachip"><span class="dot off"></span>Verbinde …</span>
+    <span class="chip" id="gemchip">Gemini</span>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="col">
+    <section class="card" id="roomscard">
+      <h2>Räume <span>Klima</span></h2>
+      <div class="rooms" id="rooms"></div>
+    </section>
+    <section class="card">
+      <h2>Geräte <span id="devcount"></span></h2>
+      <div id="devs"><p class="empty">Lade Geräte …</p></div>
+    </section>
+  </div>
+
+  <section class="card core">
+    <div class="fig">
+      <svg viewBox="0 0 400 400" aria-hidden="true">
+        <defs>
+          <radialGradient id="g" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stop-color="#5fe1ff" stop-opacity=".55"/>
+            <stop offset=".6" stop-color="#1b7f9c" stop-opacity=".18"/>
+            <stop offset="1" stop-color="#0a0e13" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="200" cy="200" r="190" fill="none" stroke="#1f2c3a" stroke-width="1"/>
+        <g class="spin" id="ticks"></g>
+        <g class="spinr"><circle cx="200" cy="200" r="150" fill="none" stroke="#5fe1ff" stroke-opacity=".5" stroke-width="3" stroke-dasharray="120 40 20 40"/></g>
+        <circle cx="200" cy="200" r="122" fill="none" stroke="#1b7f9c" stroke-width="10" stroke-dasharray="2 6"/>
+        <circle id="glow" cx="200" cy="200" r="110" fill="url(#g)"/>
+        <circle id="ring" cx="200" cy="200" r="70" fill="none" stroke="#5fe1ff" stroke-width="4"/>
+        <g id="wave"></g>
+      </svg>
+      <button class="corebtn" id="corebtn" aria-label="Mit Jarvis sprechen"></button>
+    </div>
+    <div class="state" id="state">Bereit</div>
+    <div class="hint" id="hint">Kern antippen und sprechen, oder unten schreiben</div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <form class="ask" id="ask">
+      <input id="q" autocomplete="off" placeholder="Schreib Jarvis etwas …" aria-label="Nachricht an Jarvis">
+      <button class="btn p" type="submit" id="send">Senden</button>
+    </form>
+    <div class="sugs" id="sugs"></div>
+    <button class="link" id="reset" type="button">Gespräch neu beginnen</button>
+  </section>
+
+  <div class="col">
+    <section class="card">
+      <h2>System <span>Raspberry Pi</span></h2>
+      <div id="sys"></div>
+    </section>
+    <section class="card" id="energycard" hidden>
+      <h2><span class="t" id="ename">Energie heute</span> <span id="kwh"></span></h2>
+      <svg class="spark" id="spark" preserveAspectRatio="none"></svg>
+    </section>
+    <section class="card" id="satcard" hidden>
+      <h2>Sprachgeräte <span>Assist</span></h2>
+      <div id="sats"></div>
+    </section>
+    <section class="card" id="calcard" hidden>
+      <h2>Heute <span>Kalender</span></h2>
+      <div id="cal"></div>
+    </section>
+  </div>
+</div>
+<div class="lower">
+  <section class="card" id="wcard">
+    <h2>Eigene Widgets <span>per Sprache erstellt</span></h2>
+    <div class="wgrid" id="widgets"></div>
+  </section>
+  <section class="card">
+    <h2>Gedächtnis <span id="memcount">was Jarvis über dich weiß</span></h2>
+    <ul class="mem" id="mem"></ul>
+    <form class="memadd" id="memadd">
+      <input id="memtext" maxlength="300" autocomplete="off" placeholder="Etwas hinzufügen …" aria-label="Neuer Gedächtnis-Eintrag">
+      <button class="btn" type="submit">Merken</button>
+    </form>
+  </section>
+</div>
+<details class="card setup" id="setup">
+  <summary>Einrichtung: Jarvis als Sprachassistent in Home Assistant</summary>
+  <div id="setupbody"><p class="empty">Lade …</p></div>
+</details>
+<p class="note">Etappe 3 · Gedächtnis und eigene Widgets · Gehirn: Google Gemini</p>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="mt">
+    <h3 id="mt">Freigabe nötig</h3>
+    <p id="mp"></p>
+    <div class="row"><span class="tm" id="mtm">30 s</span><button class="btn" id="mno">Ablehnen</button><button class="btn a" id="myes">Freigeben</button></div>
+  </div>
+</div>
+<audio id="player" preload="none"></audio>
+<script src="static/app.js"></script>
+</body>
+</html>

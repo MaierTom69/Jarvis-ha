@@ -1,0 +1,10 @@
+{
+  "config": {
+    "step": {
+      "user": {"title": "Jarvis verbinden", "description": "Adresse und Schlüssel des Jarvis-Add-ons. Den Schlüssel zeigt das Jarvis-HUD unter Einrichtung.", "data": {"url": "Adresse", "token": "Schlüssel"}},
+      "hassio_confirm": {"title": "Jarvis gefunden", "description": "Das Jarvis-Add-on wurde gefunden. Als Sprachassistent einrichten?"}
+    },
+    "error": {"cannot_connect": "Das Add-on ist nicht erreichbar.", "invalid_auth": "Der Schlüssel ist falsch."},
+    "abort": {"already_configured": "Jarvis ist bereits eingerichtet.", "cannot_connect": "Das Add-on ist nicht erreichbar.", "invalid_auth": "Der Schlüssel ist falsch."}
+  }
+}

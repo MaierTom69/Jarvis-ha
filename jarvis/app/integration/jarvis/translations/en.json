@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Jarvis",
+        "description": "Address and key of the Jarvis add-on. The key is shown in the Jarvis HUD under Setup.",
+        "data": {
+          "url": "Address",
+          "token": "Key"
+        }
+      },
+      "hassio_confirm": {
+        "title": "Jarvis found",
+        "description": "The Jarvis add-on was found. Set it up as a voice assistant?"
+      }
+    },
+    "error": {
+      "cannot_connect": "The add-on cannot be reached.",
+      "invalid_auth": "Invalid key."
+    },
+    "abort": {
+      "already_configured": "Jarvis is already set up.",
+      "cannot_connect": "The add-on cannot be reached.",
+      "invalid_auth": "Invalid key."
+    }
+  }
+}

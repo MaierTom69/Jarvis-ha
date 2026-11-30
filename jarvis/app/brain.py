@@ -1,0 +1,306 @@
+"""Gemini als Gehirn: Gespräch, Werkzeuge für Home Assistant, Freigaben."""
+import json
+import logging
+import time
+import uuid
+from datetime import datetime
+
+from google import genai
+from google.genai import types
+
+log = logging.getLogger("jarvis.brain")
+
+# Bereiche, die Jarvis überhaupt schalten darf
+CONTROL_DOMAINS = {
+    "light", "switch", "fan", "cover", "climate", "media_player", "scene", "script",
+    "input_boolean", "humidifier", "vacuum", "lock", "alarm_control_panel", "button", "input_button",
+}
+# Diese Bereiche brauchen immer eine Freigabe durch einen Menschen im HUD
+APPROVAL_DOMAINS = {"lock", "alarm_control_panel"}
+APPROVAL_TIMEOUT = 30
+MAX_HISTORY = 30
+MAX_TOOL_ROUNDS = 6
+SESSION_TTL = 600
+SKIP_ATTRS = {"entity_picture", "icon", "supported_features", "supported_color_modes", "effect_list",
+              "source_list", "sound_mode_list", "friendly_name"}
+
+
+def _obj(props: dict, required: list | None = None) -> dict:
+    return {"type": "OBJECT", "properties": props, "required": required or []}
+
+
+TOOLS = [types.Tool(function_declarations=[
+    types.FunctionDeclaration(
+        name="list_entities",
+        description="Listet Geräte und Sensoren im Haus mit aktuellem Zustand. Optional nach Bereich (Domain, z. B. light), Raumname oder Suchtext filtern.",
+        parameters=_obj({
+            "domain": {"type": "STRING", "description": "z. B. light, switch, sensor, climate"},
+            "area": {"type": "STRING", "description": "Raumname, z. B. Wohnzimmer"},
+            "query": {"type": "STRING", "description": "Suchtext im Namen oder in der entity_id"},
+        })),
+    types.FunctionDeclaration(
+        name="get_state",
+        description="Liest den genauen Zustand und die Attribute einer Entität.",
+        parameters=_obj({"entity_id": {"type": "STRING"}}, ["entity_id"])),
+    types.FunctionDeclaration(
+        name="call_service",
+        description=("Führt eine Home-Assistant-Aktion aus, z. B. light.turn_on mit brightness_pct oder "
+                     "climate.set_temperature mit temperature. Schlösser und Alarmanlagen werden erst nach "
+                     "Freigabe durch den Nutzer ausgeführt."),
+        parameters=_obj({
+            "domain": {"type": "STRING", "description": "z. B. light"},
+            "service": {"type": "STRING", "description": "z. B. turn_on"},
+            "entity_id": {"type": "STRING"},
+            "data": {"type": "OBJECT", "description": "Zusätzliche Daten als Objekt, z. B. {\"brightness_pct\": 40}",
+                     "properties": {
+                         "brightness_pct": {"type": "NUMBER"},
+                         "color_temp_kelvin": {"type": "NUMBER"},
+                         "temperature": {"type": "NUMBER"},
+                         "hvac_mode": {"type": "STRING"},
+                         "position": {"type": "NUMBER"},
+                         "volume_level": {"type": "NUMBER"},
+                         "percentage": {"type": "NUMBER"},
+                     }},
+        }, ["domain", "service", "entity_id"])),
+    types.FunctionDeclaration(
+        name="remember",
+        description=("Merkt sich dauerhaft eine Vorliebe, Gewohnheit oder einen Fakt über den Haushalt. Nur verwenden, "
+                     "wenn der Nutzer ausdrücklich darum bittet (z. B. 'merk dir') oder eine klar dauerhafte Vorliebe nennt. "
+                     "Keine Passwörter, Codes oder Zugangsdaten speichern."),
+        parameters=_obj({"fact": {"type": "STRING", "description": "Kurzer Satz in der dritten Person, z. B. 'Mag abends warmweißes Licht (2700 K).'"}}, ["fact"])),
+    types.FunctionDeclaration(
+        name="forget",
+        description="Löscht einen Eintrag aus dem Gedächtnis. Übergib die ID in eckigen Klammern oder einen Suchtext.",
+        parameters=_obj({"query": {"type": "STRING"}}, ["query"])),
+    types.FunctionDeclaration(
+        name="create_widget",
+        description=("Legt im HUD ein eigenes Widget an oder ändert eines mit gleichem Titel. Arten: values (Liste von Werten), "
+                     "bars (Zahlenwerte als Balken), toggles (schaltbare Geräte), history (Verlaufskurve von bis zu 3 Sensoren). "
+                     "Suche die passenden entity_ids vorher mit list_entities."),
+        parameters=_obj({
+            "title": {"type": "STRING", "description": "Kurzer Titel, z. B. 'Luftqualität'"},
+            "kind": {"type": "STRING", "enum": ["values", "bars", "toggles", "history"]},
+            "entity_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "hours": {"type": "INTEGER", "description": "Nur für history: Zeitraum in Stunden (1–168)"},
+        }, ["title", "kind", "entity_ids"])),
+    types.FunctionDeclaration(
+        name="delete_widget",
+        description="Entfernt ein eigenes Widget aus dem HUD (per Titel).",
+        parameters=_obj({"title": {"type": "STRING"}}, ["title"])),
+])]
+
+
+class Approvals:
+    def __init__(self):
+        self.items: dict[str, dict] = {}
+
+    def add(self, description: str, action: dict) -> dict:
+        self._expire()
+        item = {"id": uuid.uuid4().hex[:12], "description": description, "action": action,
+                "expires": time.time() + APPROVAL_TIMEOUT}
+        self.items[item["id"]] = item
+        return item
+
+    def pop(self, approval_id: str) -> dict | None:
+        self._expire()
+        return self.items.pop(approval_id, None)
+
+    def _expire(self):
+        now = time.time()
+        for k in [k for k, v in self.items.items() if v["expires"] < now]:
+            self.items.pop(k, None)
+
+
+def describe_action(ha, domain: str, service: str, entity_id: str) -> str:
+    verbs = {"unlock": "aufschließen", "lock": "abschließen", "open": "öffnen",
+             "alarm_disarm": "unscharf schalten", "alarm_arm_away": "scharf schalten (abwesend)",
+             "alarm_arm_home": "scharf schalten (zu Hause)", "alarm_arm_night": "scharf schalten (Nacht)"}
+    return f"{ha.name(entity_id)} {verbs.get(service, service)}"
+
+
+class Brain:
+    def __init__(self, ha, approvals: Approvals, opts: dict, memory=None, widgets=None, on_change=None):
+        self.ha = ha
+        self.approvals = approvals
+        self.memory = memory
+        self.widgets = widgets
+        self.on_change = on_change or (lambda: None)
+        self.model = opts.get("gemini_model") or "gemini-2.5-flash"
+        self.name = opts.get("assistant_name") or "Jarvis"
+        self.respect_exposed = bool(opts.get("respect_exposed_entities", True))
+        key = (opts.get("gemini_api_key") or "").strip()
+        self.client = genai.Client(api_key=key) if key else None
+        self.sessions: dict[str, dict] = {}
+
+    @property
+    def ready(self) -> bool:
+        return self.client is not None
+
+    def reset(self, session: str = "hud"):
+        self.sessions.pop(session, None)
+
+    def _history(self, session: str) -> list:
+        now = time.time()
+        for k in [k for k, v in self.sessions.items() if now - v["t"] > SESSION_TTL and k != "hud"]:
+            self.sessions.pop(k, None)
+        return list(self.sessions.get(session, {}).get("history", []))
+
+    def _system(self, area: str | None = None, voice: bool = False) -> str:
+        days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+        dt = datetime.now()
+        now = f"{days[dt.weekday()]}, {dt.strftime('%d.%m.%Y, %H:%M')} Uhr"
+        rooms = ", ".join(sorted(set(self.ha.areas.values()))) or "unbekannt"
+        return (
+            f"Du bist {self.name}, der persönliche Haus-Assistent dieses Zuhauses. "
+            "Antworte immer auf Deutsch, höflich, knapp und mit einem leichten trockenen Butler-Humor. "
+            "Deine Antworten werden später auch vorgelesen: keine Markdown-Formatierung, keine Listen, "
+            "meist ein bis drei Sätze.\n"
+            f"Aktuelle Zeit: {now}. Räume im Haus: {rooms}.\n"
+            + (f"Der Nutzer spricht gerade im Raum {area}. Beziehe Befehle ohne Raumangabe auf diesen Raum.\n" if area else "")
+            + ("Die Anfrage kommt per Sprache: antworte besonders kurz, in einem Satz, ohne Sonderzeichen.\n" if voice else "")
+            + "Regeln: Nutze die Werkzeuge, um Zustände zu lesen und Geräte zu steuern. Erfinde niemals "
+            "Zustände oder Messwerte. Suche entity_ids mit list_entities, bevor du etwas schaltest. "
+            "Wenn eine Aktion den Status pending_approval hat, sage dem Nutzer, dass er sie im HUD "
+            "bestätigen muss, und behaupte nicht, sie sei erledigt. Wenn etwas fehlschlägt, sag es ehrlich.\n"
+            "Nutze dein Gedächtnis, um Wünsche passend zu erfüllen (z. B. Lieblings-Lichtfarbe), aber erwähne es nicht "
+            "ständig. Wenn du dir etwas merkst oder etwas vergisst, sag es dem Nutzer kurz.\n"
+            f"Dein Gedächtnis:\n{self.memory.as_prompt() if self.memory else 'nicht verfügbar'}\n"
+            f"Eigene Widgets im HUD: {', '.join(w['title'] for w in self.widgets.items) if self.widgets and self.widgets.items else 'keine'}"
+        )
+
+    async def chat(self, text: str, session: str = "hud", area: str | None = None, voice: bool = False) -> dict:
+        if not self.client:
+            return {"reply": "Mir fehlt noch der Gemini-API-Schlüssel. Trag ihn bitte in der Konfiguration des Add-ons ein.",
+                    "approvals": [], "actions": []}
+        result = {"approvals": [], "actions": []}
+        contents = self._history(session) + [types.Content(role="user", parts=[types.Part(text=text)])]
+        config = types.GenerateContentConfig(
+            system_instruction=self._system(area, voice),
+            tools=TOOLS,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            temperature=0.6,
+        )
+        reply = ""
+        for _ in range(MAX_TOOL_ROUNDS):
+            resp = await self.client.aio.models.generate_content(model=self.model, contents=contents, config=config)
+            cand = resp.candidates[0].content if resp.candidates else None
+            if cand is None:
+                reply = "Dazu habe ich gerade keine Antwort bekommen."
+                break
+            contents.append(cand)
+            calls = resp.function_calls or []
+            if not calls:
+                reply = (resp.text or "").strip()
+                break
+            parts = []
+            for fc in calls:
+                args = dict(fc.args or {})
+                try:
+                    out = await self._run_tool(fc.name, args, result)
+                except Exception as err:  # noqa: BLE001
+                    log.warning("Werkzeug %s fehlgeschlagen: %s", fc.name, err)
+                    out = {"error": str(err)}
+                parts.append(types.Part.from_function_response(name=fc.name, response={"result": out}))
+            contents.append(types.Content(role="user", parts=parts))
+        else:
+            reply = "Das wurde mir zu verschachtelt. Kannst du es einfacher formulieren?"
+        self.sessions[session] = {"history": self._trim(contents), "t": time.time()}
+        result["reply"] = reply or "Erledigt."
+        return result
+
+    @staticmethod
+    def _trim(contents: list) -> list:
+        hist = contents[-MAX_HISTORY:]
+        # Der Verlauf muss mit einer echten Nutzernachricht beginnen
+        while hist and not (hist[0].role == "user" and any(p.text for p in (hist[0].parts or []))):
+            hist = hist[1:]
+        return hist
+
+    # ---------- Werkzeuge ----------
+    def _visible(self, entity_id: str) -> bool:
+        return self.ha.is_visible(entity_id, self.respect_exposed)
+
+    async def _run_tool(self, name: str, args: dict, result: dict):
+        if name == "list_entities":
+            return self._list(args)
+        if name == "get_state":
+            eid = args.get("entity_id", "")
+            if not self._visible(eid):
+                return {"error": "Unbekannte oder nicht freigegebene Entität"}
+            st = self.ha.states[eid]
+            attrs = {k: v for k, v in (st.get("attributes") or {}).items() if k not in SKIP_ATTRS}
+            text = json.dumps(attrs, ensure_ascii=False, default=str)
+            if len(text) > 2500:
+                attrs = {k: attrs[k] for k in list(attrs)[:20]}
+            return {"entity_id": eid, "name": self.ha.name(eid), "state": st.get("state"),
+                    "area": self.ha.area_name(eid), "attributes": attrs}
+        if name == "call_service":
+            return await self._call(args, result)
+        if name == "remember" and self.memory is not None:
+            item = self.memory.add(args.get("fact", ""), source="gespräch")
+            result.setdefault("memory", []).append(item["text"])
+            self.on_change()
+            return {"status": "ok", "id": item["id"]}
+        if name == "forget" and self.memory is not None:
+            hits = self.memory.find(args.get("query", ""))
+            if not hits:
+                return {"error": "Kein passender Eintrag gefunden"}
+            if len(hits) > 1:
+                return {"error": "Mehrere Treffer, bitte genauer", "treffer": [h["text"] for h in hits[:5]]}
+            self.memory.remove(hits[0]["id"])
+            self.on_change()
+            return {"status": "ok", "vergessen": hits[0]["text"]}
+        if name == "create_widget" and self.widgets is not None:
+            ents = [e for e in (args.get("entity_ids") or []) if self._visible(e)]
+            missing = [e for e in (args.get("entity_ids") or []) if e not in ents]
+            w = self.widgets.upsert(args.get("title", ""), args.get("kind", "values"), ents, args.get("hours") or 24)
+            self.on_change()
+            return {"status": "ok", "widget": w["title"], "ignoriert": missing or None}
+        if name == "delete_widget" and self.widgets is not None:
+            ok = self.widgets.remove(args.get("title", ""))
+            if ok:
+                self.on_change()
+            return {"status": "ok"} if ok else {"error": "Kein Widget mit diesem Titel"}
+        return {"error": f"Unbekanntes Werkzeug {name}"}
+
+    def _list(self, args: dict) -> dict:
+        domain = (args.get("domain") or "").strip().lower()
+        area = (args.get("area") or "").strip().lower()
+        query = (args.get("query") or "").strip().lower()
+        items = []
+        for eid, st in self.ha.states.items():
+            if not self._visible(eid):
+                continue
+            if domain and not eid.startswith(domain + "."):
+                continue
+            a = self.ha.area_name(eid) or ""
+            if area and area not in a.lower():
+                continue
+            n = self.ha.name(eid)
+            if query and query not in n.lower() and query not in eid:
+                continue
+            unit = (st.get("attributes") or {}).get("unit_of_measurement")
+            items.append({"entity_id": eid, "name": n, "state": st.get("state") + (f" {unit}" if unit else ""),
+                          "area": a or None})
+        total = len(items)
+        return {"total": total, "entities": items[:60],
+                "hint": "Mehr als 60 Treffer, bitte genauer filtern" if total > 60 else None}
+
+    async def _call(self, args: dict, result: dict) -> dict:
+        domain = (args.get("domain") or "").strip()
+        service = (args.get("service") or "").strip()
+        eid = (args.get("entity_id") or "").strip()
+        data = args.get("data") or {}
+        if domain not in CONTROL_DOMAINS:
+            return {"error": f"Der Bereich {domain} ist für Jarvis nicht freigegeben"}
+        if not self._visible(eid) or eid.split(".")[0] != domain:
+            return {"error": "Entität nicht gefunden, nicht freigegeben oder passt nicht zum Bereich"}
+        if domain in APPROVAL_DOMAINS:
+            item = self.approvals.add(describe_action(self.ha, domain, service, eid),
+                                      {"domain": domain, "service": service, "entity_id": eid, "data": data})
+            result["approvals"].append({"id": item["id"], "description": item["description"],
+                                        "timeout": APPROVAL_TIMEOUT})
+            return {"status": "pending_approval", "message": "Der Nutzer muss im HUD bestätigen."}
+        await self.ha.call_service(domain, service, eid, data)
+        result["actions"].append({"entity_id": eid, "service": f"{domain}.{service}"})
+        return {"status": "ok"}
