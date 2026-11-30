@@ -229,7 +229,7 @@ class App:
 
     async def setup_info(self, request):
         return web.json_response({"token": TOKEN, "integration": self.integration,
-                                  "url_hint": "http://local-jarvis:8099"})
+                                  "url_hint": bootstrap.ADDON_URL["url"] or "http://<hostname>:8099"})
 
     async def memory_add(self, request):
         body = await request.json()

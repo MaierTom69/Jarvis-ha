@@ -61,6 +61,9 @@ def install_integration() -> str:
     return "installed"
 
 
+ADDON_URL = {"url": None}
+
+
 async def announce(session: aiohttp.ClientSession, token: str, port: int):
     """Meldet das Add-on per Supervisor-Discovery, damit Home Assistant 'Jarvis gefunden' anzeigt."""
     sup = os.environ.get("SUPERVISOR_TOKEN")
@@ -71,6 +74,7 @@ async def announce(session: aiohttp.ClientSession, token: str, port: int):
         async with session.get("http://supervisor/addons/self/info", headers=headers) as resp:
             info = (await resp.json()).get("data", {})
         host = info.get("hostname") or info.get("ip_address")
+        ADDON_URL["url"] = f"http://{host}:{port}"
         body = {"service": "jarvis", "config": {"host": host, "port": port, "token": token}}
         async with session.post("http://supervisor/discovery", headers=headers, json=body) as resp:
             if resp.status >= 400:

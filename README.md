@@ -36,7 +36,7 @@ Geplant: Etappe 4 Automations-Berater und Lernen aus Gewohnheiten.
 7. Unter *Einstellungen → Sprachassistenten → Entitäten freigeben* festlegen, was Jarvis sehen darf.
 8. Home Assistant einmal neu starten: Das Add-on hat die Integration „Jarvis“ nach
    `custom_components` kopiert. Danach unter *Geräte & Dienste* „Jarvis gefunden“ bestätigen.
-   Erscheint nichts: *Integration hinzufügen → Jarvis*, Adresse und Schlüssel stehen im HUD unter „Einrichtung“.
+   Erscheint nichts: *Integration hinzufügen → Jarvis*, Adresse (bei Installation aus diesem Repository `http://12cc1831-jarvis:8099`) und Schlüssel stehen im HUD unter „Einrichtung“.
 9. *Einstellungen → Sprachassistenten → Assistent hinzufügen*: Gesprächsagent **Jarvis**,
    dazu Spracherkennung (z. B. Whisper-Add-on oder Home Assistant Cloud) und Sprachausgabe
    (z. B. Piper-Add-on mit deutscher Stimme). Als bevorzugt markieren.
