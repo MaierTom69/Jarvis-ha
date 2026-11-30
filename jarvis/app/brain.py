@@ -21,6 +21,7 @@ APPROVAL_DOMAINS = {"lock", "alarm_control_panel"}
 APPROVAL_TIMEOUT = 30
 MAX_HISTORY = 30
 MAX_TOOL_ROUNDS = 6
+CALL_TIMEOUT = 15  # Sekunden pro Gemini-Aufruf
 SESSION_TTL = 600
 SKIP_ATTRS = {"entity_picture", "icon", "supported_features", "supported_color_modes", "effect_list",
               "source_list", "sound_mode_list", "friendly_name"}
@@ -232,16 +233,22 @@ class Brain:
         last = None
         for model in models:
             for attempt in range(2):
+                cfg = config
+                if config is not None and model.startswith("gemini-3"):
+                    cfg = config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level="LOW")})
                 try:
-                    return await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
+                    return await asyncio.wait_for(
+                        self.client.aio.models.generate_content(model=model, contents=contents, config=cfg),
+                        CALL_TIMEOUT)
                 except Exception as err:  # noqa: BLE001
-                    code = getattr(err, "code", None) or getattr(err, "status_code", None)
+                    code = 504 if isinstance(err, asyncio.TimeoutError) else (
+                        getattr(err, "code", None) or getattr(err, "status_code", None))
                     if code not in (429, 500, 503, 504):
                         raise
                     last = err
                     log.info("Gemini %s antwortet mit %s, Versuch %d", model, code, attempt + 1)
-                    if code == 429:
-                        break  # Kontingent erschöpft: nicht weiter belasten, gleich Ausweichmodell
+                    if code in (429, 504):
+                        break  # Kontingent erschöpft oder zu langsam: gleich Ausweichmodell
                     if attempt == 0:
                         await asyncio.sleep(1)
         raise last

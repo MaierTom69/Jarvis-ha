@@ -85,7 +85,7 @@ class App:
         self.clients: set[web.WebSocketResponse] = set()
         self.approvals = Approvals()
         self._push_task = None
-        self._chat_lock = asyncio.Lock()
+        self._locks: dict[str, asyncio.Lock] = {}
 
     async def startup(self, app):
         url, token = ha_connection()
@@ -192,7 +192,8 @@ class App:
         return web.json_response({"reply": result["reply"], "continue_conversation": False})
 
     async def _ask(self, text: str, **kw) -> dict:
-        async with self._chat_lock:
+        lock = self._locks.setdefault(kw.get("session", "hud"), asyncio.Lock())
+        async with lock:
             try:
                 result = await self.brain.chat(text, **kw)
             except Exception as err:  # noqa: BLE001
@@ -206,6 +207,8 @@ class App:
         msg = str(err)
         if "API key" in msg or "PERMISSION_DENIED" in msg or "401" in msg:
             return "Gemini lehnt den API-Schlüssel ab. Bitte prüf ihn in der Add-on-Konfiguration."
+        if isinstance(err, asyncio.TimeoutError) or "504" in msg:
+            return "Gemini antwortet gerade zu langsam. Versuch es bitte gleich noch einmal."
         if "503" in msg or "UNAVAILABLE" in msg or "high demand" in msg:
             return "Gemini ist gerade überlastet. Versuch es bitte gleich noch einmal."
         if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
