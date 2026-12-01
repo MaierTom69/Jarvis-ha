@@ -134,3 +134,4 @@ form.ask input:focus{outline:2px solid var(--cy2)}
 .sug .row .btn,.sug .row a.btn{min-height:34px;padding:6px 10px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center}
 .sug details{font-size:12px;color:var(--dim)}
 .sug pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#081018;border:1px solid var(--edge);border-radius:6px;padding:6px;margin:4px 0 0;font-size:11px}
+.lost{position:sticky;top:0;z-index:20;background:#5a1f1f;color:#fff;padding:10px 16px;text-align:center;font-size:14px}

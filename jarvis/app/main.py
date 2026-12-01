@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 import aiohttp
@@ -204,6 +205,14 @@ class App:
 
     async def _ask(self, text: str, **kw) -> dict:
         lock = self._locks.setdefault(kw.get("session", "hud"), asyncio.Lock())
+        started = time.monotonic()
+        try:
+            return await self._ask_locked(lock, text, **kw)
+        finally:
+            log.info("Anfrage (%s) in %.1f s beantwortet", str(kw.get("session", "hud")).split(":")[0],
+                     time.monotonic() - started)
+
+    async def _ask_locked(self, lock, text: str, **kw) -> dict:
         async with lock:
             try:
                 result = await self.brain.chat(text, **kw)
@@ -237,9 +246,12 @@ class App:
         try:
             text = await self.voice.transcribe(pcm)
         except (VoiceError, asyncio.TimeoutError, RuntimeError) as err:
+            log.warning("HUD-Sprache: Spracherkennung fehlgeschlagen (%d Bytes): %s", len(pcm), err)
             return web.json_response({"error": f"Spracherkennung fehlgeschlagen: {err}"})
         if not text:
+            log.info("HUD-Sprache: nichts erkannt (%d Bytes Audio)", len(pcm))
             return web.json_response({"error": "Ich habe nichts verstanden."})
+        log.info("HUD-Sprache erkannt: %s", text[:80])
         result = await self._ask(text, session="hud", voice=True)
         audio = None
         try:
@@ -264,6 +276,15 @@ class App:
         if not item:
             raise web.HTTPNotFound()
         return web.Response(body=item["data"], content_type=item["type"].split(";")[0])
+
+    async def client_log(self, request):
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        log.warning("HUD-Fehler im Browser (%s): %s | %s", str(body.get("where", "?"))[:20],
+                    str(body.get("message", ""))[:800], str(body.get("ua", ""))[:120])
+        return web.json_response({"ok": True})
 
     async def setup_info(self, request):
         return web.json_response({"token": TOKEN, "integration": self.integration,
@@ -368,6 +389,7 @@ def main():
         web.post("/api/speak", a.speak),
         web.get("/api/audio/{audio_id}", a.audio),
         web.get("/api/setup", a.setup_info),
+        web.post("/api/clientlog", a.client_log),
         web.post("/api/memory", a.memory_add),
         web.delete("/api/memory/{memory_id}", a.memory_delete),
         web.delete("/api/widgets/{widget_id}", a.widget_delete),

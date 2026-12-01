@@ -8,20 +8,56 @@
   // ---------- API ----------
   async function post(path, body) {
     const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (r.status === 401 || r.status === 403) { sessionLost(); throw new Error('Sitzung abgelaufen'); }
     if (!r.ok) throw new Error(await r.text() || r.statusText);
     return r.json();
   }
 
   // ---------- Live-Verbindung ----------
-  let ws, retry = 1000;
+  // Der Server schickt mindestens alle 10 s Systemwerte. Kommt 35 s nichts, gilt die Verbindung als tot
+  // (z. B. nach dem Schlafen eines Tablets) und wird neu aufgebaut.
+  let ws, retry = 1000, lastMsg = Date.now(), reconnectTimer = null, failures = 0;
   function connect() {
+    clearTimeout(reconnectTimer); reconnectTimer = null;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     const url = new URL('api/ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(url);
-    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'dashboard') render(m.data); else if (m.type === 'activity') activity(m); };
-    ws.onopen = () => { retry = 1000; };
-    ws.onclose = () => { setHA(false); setTimeout(connect, retry); retry = Math.min(retry * 2, 15000); };
+    const sock = new WebSocket(url);
+    ws = sock;
+    sock.onmessage = e => {
+      lastMsg = Date.now(); failures = 0;
+      try { const m = JSON.parse(e.data); if (m.type === 'dashboard') render(m.data); else if (m.type === 'activity') activity(m); }
+      catch (err) { report('render', err); }
+    };
+    sock.onopen = () => { retry = 1000; lastMsg = Date.now(); };
+    sock.onclose = () => {
+      if (ws !== sock) return;  // ersetzte Verbindung
+      setHA(false); failures++;
+      if (failures >= 3) checkSession();
+      reconnectTimer = setTimeout(connect, retry); retry = Math.min(retry * 2, 15000);
+    };
   }
+  function revive() { if (!ws || ws.readyState !== WebSocket.OPEN || Date.now() - lastMsg > 35000) { try { ws && ws.close(); } catch (e) {} ws = null; connect(); } }
+  setInterval(revive, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) revive(); });
+  window.addEventListener('online', revive);
+  async function checkSession() {
+    try { const r = await fetch('api/dashboard', {cache: 'no-store'}); if (r.status === 401 || r.status === 403) sessionLost(); } catch (e) {}
+  }
+  function sessionLost() {
+    if (document.getElementById('lost')) return;
+    const d = document.createElement('div'); d.id = 'lost'; d.className = 'lost';
+    d.textContent = 'Die Verbindung zu Home Assistant ist abgelaufen. Bitte Jarvis über Home Assistant neu öffnen oder die Seite neu laden.';
+    document.body.prepend(d);
+  }
+  // Browser-Fehler ins Add-on-Log melden, damit Probleme sichtbar werden
+  let reported = 0;
+  function report(where, err) {
+    if (reported++ > 20) return;
+    try { fetch('api/clientlog', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({where, message: String(err && (err.stack || err.message) || err).slice(0, 800), ua: navigator.userAgent.slice(0, 120)})}); } catch (e) {}
+  }
+  window.addEventListener('error', e => report('error', e.error || e.message));
+  window.addEventListener('unhandledrejection', e => report('promise', e.reason));
 
   function setHA(ok) {
     $('hachip').innerHTML = `<span class="dot${ok ? '' : ' off'}"></span>${ok ? 'Home Assistant verbunden' : 'Keine Verbindung'}`;
@@ -233,9 +269,19 @@
     setMode('idle');
   }
 
+  let starting = false;
   async function startRec() {
+    if (starting || rec) return;
+    starting = true;
+    try { await doStartRec(); } finally { starting = false; }
+  }
+  async function doStartRec() {
+    // Alte Handler der letzten Antwort lösen, sonst setzt das Ende des stummen Tons den Zustand zurück
+    player.onended = player.onerror = null;
+    try { player.pause(); } catch (e) {}
     // Wiedergabe auf iPhone/iPad freischalten, solange der Tipp noch 'frisch' ist
     try { player.src = SILENT; player.play().catch(() => {}); } catch (e) {}
+    setMode('listen'); $('hint').textContent = 'Mikrofon wird geöffnet …';
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       return micProblem('Das Mikrofon im Browser braucht eine HTTPS-Verbindung zu Home Assistant. Alternative: Assist in der Home-Assistant-App, dort antwortet ebenfalls Jarvis.');
     }
@@ -268,6 +314,7 @@
     src.connect(node); node.connect(ctx.destination);
     rec = {stream, ctx, node, chunks, heardRef: () => heard};
     setMode('listen');
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
 
   async function stopRec() {
@@ -285,12 +332,15 @@
       addMsg('u', d.text, false, 'gesprochen');
       addMsg('j', d.reply, d.error);
       if (d.audio) {
-        setMode('speak'); player.src = d.audio;
-        player.onended = player.onerror = () => setMode('idle');
-        player.play().catch(() => setMode('idle'));
+        setMode('speak');
+        const done = () => { player.onended = player.onerror = null; if (mode === 'speak') setMode('idle'); };
+        player.onended = player.onerror = done;
+        player.src = d.audio;
+        player.play().catch(done);
+        setTimeout(done, 30000);  // Sicherheitsnetz, falls 'ended' nie kommt
       } else setTimeout(() => setMode('idle'), 2500);
       await handleApprovals(d.approvals);
-    } catch (err) { addMsg('j', 'Sprachanfrage fehlgeschlagen: ' + err.message, true); setMode('idle'); }
+    } catch (err) { addMsg('j', 'Sprachanfrage fehlgeschlagen: ' + err.message, true); report('voice', err); setMode('idle'); }
   }
 
   // ---------- Sprachgeräte (Voice PE, iPhone-Assist …) ----------
@@ -356,7 +406,10 @@
   const sugs = ['Welche Lichter sind gerade an?', 'Zeig mir die Temperaturen aller Räume als Balken', 'Merk dir: Ich mag abends warmweißes Licht', 'Was schlägt der Automations-Berater vor?'];
   $('sugs').innerHTML = sugs.map(s => `<button type="button">${esc(s)}</button>`).join('');
   $('sugs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) send(b.textContent); });
-  $('corebtn').onclick = () => (mode === 'listen' ? stopRec() : mode === 'idle' ? startRec() : null);
+  $('corebtn').onclick = () => {
+    if (rec) return stopRec();
+    if (mode === 'idle' || (mode === 'speak' && !rec)) { player.pause(); return startRec(); }
+  };
   $('reset').onclick = async () => { await post('api/chat/reset', {}); $('log').innerHTML = ''; addMsg('j', 'Neues Gespräch. Womit kann ich helfen?'); };
 
   const tick = () => { const d = new Date(); $('clock').textContent = d.toLocaleDateString('de-DE', {weekday: 'short', day: 'numeric', month: 'short'}) + ' · ' + d.toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'}); };
