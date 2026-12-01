@@ -114,6 +114,7 @@ class App:
         self.tasks = [asyncio.create_task(self.ha.run()), asyncio.create_task(self._system_loop()),
                       asyncio.create_task(self.advisor.schedule_loop()),
                       asyncio.create_task(log_wake_words(self.ha)),
+                      asyncio.create_task(bootstrap.ensure_sidebar(self.session, bool(self.opts.get("show_in_sidebar", True)))),
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
         if not self.brain.ready:
             log.warning("Kein Gemini-API-Schlüssel konfiguriert, der Chat ist deaktiviert")

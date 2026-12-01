@@ -83,3 +83,25 @@ async def announce(session: aiohttp.ClientSession, token: str, port: int):
                 log.info("Jarvis bei Home Assistant gemeldet (%s:%s)", host, port)
     except Exception as err:  # noqa: BLE001
         log.info("Discovery fehlgeschlagen: %s", err)
+
+
+async def ensure_sidebar(session: aiohttp.ClientSession, wanted: bool):
+    """Setzt 'In Seitenleiste anzeigen' (ingress_panel) der eigenen App über die Supervisor-API."""
+    sup = os.environ.get("SUPERVISOR_TOKEN")
+    if not sup:
+        return
+    headers = {"Authorization": f"Bearer {sup}"}
+    try:
+        async with session.get("http://supervisor/addons/self/info", headers=headers) as resp:
+            info = (await resp.json()).get("data", {})
+        if bool(info.get("ingress_panel")) == wanted:
+            return
+        async with session.post("http://supervisor/addons/self/options", headers=headers,
+                                json={"ingress_panel": wanted}) as resp:
+            text = await resp.text()
+            if resp.status >= 400:
+                log.warning("Seitenleiste konnte nicht gesetzt werden (%s): %s", resp.status, text[:200])
+            else:
+                log.info("Jarvis %s der Seitenleiste", "erscheint jetzt in" if wanted else "entfernt aus")
+    except Exception as err:  # noqa: BLE001
+        log.warning("Seitenleiste konnte nicht gesetzt werden: %s", err)

@@ -21,6 +21,7 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | `speakers` | Optional: nur diese Lautsprecher für Durchsagen erlauben. Leer = alle Medienplayer. |
 | `hud_reply_speaker` | Optional: Antworten aufs Sprechen im HUD auf diesem Lautsprecher statt im Browser abspielen (z. B. Wandtablet ohne Lautsprecher). |
 | `tts_entity` / `tts_voice` | Sprachausgabe für Durchsagen, Standard Piper mit der Stimme `de_DE-thorsten-medium`. |
+| `show_in_sidebar` | Jarvis-HUD in der Seitenleiste von Home Assistant anzeigen (Standard: an). |
 | `install_integration` | Kopiert die Integration „Jarvis“ nach `custom_components` (danach HA neu starten). |
 
 ## Sicherheit
