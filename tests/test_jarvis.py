@@ -45,12 +45,13 @@ async def test_conversation(hass, aioclient_mock):
     dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "sat")}, name="Sat")
     dr.async_get(hass).async_update_device(dev.id, area_id=area.id)
     aioclient_mock.post(f"{URL}/api/conversation", json={"reply": "Küchenlicht ist an.", "continue_conversation": False})
-    res = await conversation.async_converse(hass, "Licht an", None, Context(), language="de", agent_id=ents[0], device_id=dev.id)
+    res = await conversation.async_converse(hass, "Licht an", None, Context(user_id="u1"), language="de", agent_id=ents[0], device_id=dev.id)
     assert res.response.speech["plain"]["speech"] == "Küchenlicht ist an."
     assert res.conversation_id
     method, url, body, headers = aioclient_mock.mock_calls[-1]
     assert headers["Authorization"] == "Bearer tok"
     assert body["area"] == "Küche" and body["text"] == "Licht an", body
+    assert body["user_id"] == "u1", body
     # Add-on nicht erreichbar
     aioclient_mock.clear_requests()
     aioclient_mock.post(f"{URL}/api/conversation", status=500)

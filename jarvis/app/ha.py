@@ -182,11 +182,38 @@ class HAClient:
             resp.raise_for_status()
             return await resp.read(), resp.headers.get("Content-Type", "audio/mpeg")
 
-    async def call_service(self, domain: str, service: str, entity_id: str | None = None, data: dict | None = None):
+    async def call_service(self, domain: str, service: str, entity_id: str | None = None, data: dict | None = None,
+                           return_response: bool = False):
         payload = {"type": "call_service", "domain": domain, "service": service, "service_data": data or {}}
         if entity_id:
             payload["target"] = {"entity_id": entity_id}
+        if return_response:
+            payload["return_response"] = True
+            res = await self.command(payload)
+            return (res or {}).get("response") or {}
         return await self.command(payload)
+
+    async def services(self) -> dict:
+        """Alle Dienste (zwischengespeichert für 10 Minuten)."""
+        import time
+        cache = getattr(self, "_services", None)
+        if cache and time.time() - cache[0] < 600:
+            return cache[1]
+        res = await self.command({"type": "get_services"})
+        self._services = (time.time(), res or {})
+        return self._services[1]
+
+    async def history(self, entity_id: str, hours: float) -> list[dict]:
+        """Zustandsverlauf einer Entität: Liste von {state, last_changed}."""
+        from datetime import timedelta
+        start = self.now() - timedelta(hours=hours)
+        hist = await self.rest_get(f"/history/period/{start.isoformat()}",
+                                   {"filter_entity_id": entity_id, "minimal_response": "", "no_attributes": ""})
+        return hist[0] if hist else []
+
+    async def camera_image(self, entity_id: str) -> bytes:
+        data, _ = await self.fetch(f"/api/camera_proxy/{entity_id}")
+        return data
 
     async def rest_get(self, path: str, params: dict | None = None):
         headers = {"Authorization": f"Bearer {self.token}"}

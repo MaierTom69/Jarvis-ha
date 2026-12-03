@@ -21,6 +21,14 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | `speakers` | Optional: nur diese Lautsprecher für Durchsagen erlauben. Leer = alle Medienplayer. |
 | `hud_reply_speaker` | Optional: Antworten aufs Sprechen im HUD auf diesem Lautsprecher statt im Browser abspielen (z. B. Wandtablet ohne Lautsprecher). |
 | `tts_entity` / `tts_voice` | Sprachausgabe für Durchsagen, Standard Piper mit der Stimme `de_DE-thorsten-medium`. |
+| `camera_entity` | Kamera für „Wer steht vor der Tür?“, Standard `camera.eingang`. |
+| `notify_targets` | Optional: Push-Ziel je Person, z. B. `alex=mobile_app_iphone_von_alex`. Leer = automatisch über die Handys, die der Person in HA zugeordnet sind. |
+| `device_persons` | Optional: Sprachgerät fest einer Person zuordnen, z. B. `<device_id>=maier` (für Voice-Geräte ohne Benutzer). |
+| `briefing_time` | Uhrzeit für das tägliche Morgen-Briefing, z. B. `06:45`. Leer = aus. |
+| `briefing_via` | `speaker` (Durchsage), `push` (an alle Personen mit Handy) oder `both`. |
+| `briefing_speaker` | Lautsprecher für das Briefing, leer = `default_speaker`. |
+| `briefing_entities` | Optional: Sensoren für das Briefing. Leer = PV-Prognose, Strompreis und Hausverbrauch, sofern vorhanden. |
+| `learning_time` | Uhrzeit des nächtlichen Lernlaufs, Standard `03:30`. Leer = aus (Lernen per Knopf im HUD geht weiter). |
 | `show_in_sidebar` | Jarvis-HUD in der Seitenleiste von Home Assistant anzeigen (Standard: an). |
 | `install_integration` | Kopiert die Integration „Jarvis“ nach `custom_components` (danach HA neu starten). |
 
@@ -57,3 +65,27 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 - Beim Start schreibt Jarvis die verfügbaren Wake-Words (openWakeWord) ins Log, z. B. für „Hey Jarvis“.
 - Ein HomePod kann nicht zuhören, nur sprechen. Für „Hey Jarvis“ braucht es einen Voice-Satelliten
   (z. B. Home Assistant Voice Preview Edition). Dort „Hey Jarvis“ als Aktivierungswort und den Assistenten „Jarvis“ wählen.
+
+## Personen, Lernen und Wunschliste (ab 0.6)
+
+- **Wer spricht:**
+  - Im HUD erkennt Jarvis den angemeldeten Home-Assistant-Benutzer.
+  - Bei Assist (App, Siri, Uhr) übernimmt das die Integration.
+  - Der Benutzer muss in HA mit einer Person (`person.*`) verknüpft sein. Unbekannte Sprecher zählen als „Haushalt“.
+- **Gedächtnis:**
+  - Jeder Eintrag gehört einer Person oder dem Haushalt.
+  - Eine Person sieht und nutzt nur ihre eigenen Einträge und die des Haushalts.
+  - Einträge aus Version 0.5 gehören dem Haushalt.
+- **Lernen:**
+  - Eigene Begriffe (`aliases.json`) und Gewohnheiten (`usage.json`) entstehen ohne zusätzliche Gemini-Aufrufe.
+  - Der nächtliche Lernlauf schickt die Gespräche des Tages (`transcript.json`, danach geleert) einmal pro Person
+    an Gemini.
+  - Gelernte Einträge sind im HUD markiert. Ein Filter verwirft alles, was nach Passwort, PIN oder Code aussieht.
+- **Wunschliste** (`wishes.json`): Anfragen, für die Jarvis kein Werkzeug hat. Im HUD abhaken oder verwerfen.
+- **Datenschutz:**
+  - Kamerabilder (nur auf Nachfrage), Kalendertermine, To-do-Einträge und die Gespräche für den Lernlauf gehen
+    an Google Gemini.
+  - Im kostenlosen Tarif darf Google Eingaben zur Verbesserung seiner Dienste verwenden.
+- **Timer und Erinnerungen** (`reminders.json`):
+  - Sie überstehen einen Neustart; höchstens 20 sind gleichzeitig offen.
+  - Ohne erreichbaren Lautsprecher kommt die Erinnerung als Push.

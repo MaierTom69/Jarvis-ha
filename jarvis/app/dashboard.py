@@ -313,6 +313,6 @@ class Dashboard:
             "energy": await self.energy(),
             "satellites": self.satellites(),
             "widgets": await self.custom_widgets(),
-            "memory": brain.memory.items if brain.memory else [],
+            "memory": [],  # pro Person, ergänzt main.py (personal)
             "advisor": self.advisor.summary() if self.advisor else None,
         }

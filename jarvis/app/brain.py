@@ -9,6 +9,8 @@ from datetime import datetime
 from google import genai
 from google.genai import types
 
+from skills import DECLARATIONS, fail, not_exposed, unavailable_hint
+
 log = logging.getLogger("jarvis.brain")
 
 # Bereiche, die Jarvis überhaupt schalten darf
@@ -69,7 +71,9 @@ TOOLS = [types.Tool(function_declarations=[
         description=("Merkt sich dauerhaft eine Vorliebe, Gewohnheit oder einen Fakt über den Haushalt. Nur verwenden, "
                      "wenn der Nutzer ausdrücklich darum bittet (z. B. 'merk dir') oder eine klar dauerhafte Vorliebe nennt. "
                      "Keine Passwörter, Codes oder Zugangsdaten speichern."),
-        parameters=_obj({"fact": {"type": "STRING", "description": "Kurzer Satz in der dritten Person, z. B. 'Mag abends warmweißes Licht (2700 K).'"}}, ["fact"])),
+        parameters=_obj({"fact": {"type": "STRING", "description": "Kurzer Satz in der dritten Person, z. B. 'Mag abends warmweißes Licht (2700 K).'"},
+                         "for_household": {"type": "BOOLEAN", "description": "true, wenn es für alle im Haushalt gilt ('merk dir für uns', 'wir …')"}},
+                        ["fact"])),
     types.FunctionDeclaration(
         name="forget",
         description="Löscht einen Eintrag aus dem Gedächtnis. Übergib die ID in eckigen Klammern oder einen Suchtext.",
@@ -102,7 +106,7 @@ TOOLS = [types.Tool(function_declarations=[
         name="delete_widget",
         description="Entfernt ein eigenes Widget aus dem HUD (per Titel).",
         parameters=_obj({"title": {"type": "STRING"}}, ["title"])),
-])]
+] + [types.FunctionDeclaration(name=n, description=d, parameters=p) for n, d, p in DECLARATIONS])]
 
 
 class Approvals:
@@ -142,6 +146,9 @@ class Brain:
         self.on_change = on_change or (lambda: None)
         self.advisor = None
         self.speakers = None
+        self.skills = None
+        self.learner = None
+        self.people = None
         self.model = opts.get("gemini_model") or "gemini-3.8-flash"
         self.fallback_model = (opts.get("gemini_fallback_model") or "").strip() or None
         self.name = opts.get("assistant_name") or "Jarvis"
@@ -175,11 +182,11 @@ class Brain:
 
     def _history(self, session: str) -> list:
         now = time.time()
-        for k in [k for k, v in self.sessions.items() if now - v["t"] > SESSION_TTL and k != "hud"]:
+        for k in [k for k, v in self.sessions.items() if now - v["t"] > SESSION_TTL and not k.startswith("hud")]:
             self.sessions.pop(k, None)
         return list(self.sessions.get(session, {}).get("history", []))
 
-    def _system(self, area: str | None = None, voice: bool = False) -> str:
+    def _system(self, area: str | None = None, voice: bool = False, person: str | None = None) -> str:
         days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
         dt = self.ha.now()
         now = f"{days[dt.weekday()]}, {dt.strftime('%d.%m.%Y, %H:%M')} Uhr"
@@ -189,27 +196,39 @@ class Brain:
             "Antworte immer auf Deutsch, höflich, knapp und mit einem leichten trockenen Butler-Humor. "
             "Deine Antworten werden später auch vorgelesen: keine Markdown-Formatierung, keine Listen, "
             "meist ein bis drei Sätze.\n"
-            f"Aktuelle Zeit: {now}. Räume im Haus: {rooms}.\n"
+            f"Aktuelle Zeit: {now} (ISO {dt.isoformat(timespec='minutes')}). Räume im Haus: {rooms}.\n"
             + (f"Der Nutzer spricht gerade im Raum {area}. Beziehe Befehle ohne Raumangabe auf diesen Raum.\n" if area else "")
             + ("Die Anfrage kommt per Sprache: antworte besonders kurz, in einem Satz, ohne Sonderzeichen.\n" if voice else "")
+            + (f"Es spricht {self.people.name(person)}. Sprich die Person passend an.\n" if self.people and person
+               and person != "haushalt" else "Wer spricht, ist nicht bekannt (gemeinsames Gerät).\n")
             + "Regeln: Nutze die Werkzeuge, um Zustände zu lesen und Geräte zu steuern. Erfinde niemals "
             "Zustände oder Messwerte. Suche entity_ids mit list_entities, bevor du etwas schaltest. "
             "Wenn eine Aktion den Status pending_approval hat, sage dem Nutzer, dass er sie im HUD "
             "bestätigen muss, und behaupte nicht, sie sei erledigt. Wenn etwas fehlschlägt, sag es ehrlich.\n"
+            "Wenn etwas nicht geht: Sag kurz den Grund und nenne ein oder zwei konkrete Lösungswege (die Felder "
+            "'loesungen' in Werkzeug-Antworten helfen). Biete an, es anders zu erledigen, z. B. als Erinnerung, "
+            "Durchsage, Automations-Vorschlag oder mit einem ähnlichen Gerät. Passt gar kein Werkzeug, rufe "
+            "note_wish auf und sage, dass es auf der Wunschliste steht.\n"
+            "Push-Nachrichten, Durchsagen, Musik und Kamerabilder nur auf ausdrücklichen Wunsch. Korrigiert dich der "
+            "Nutzer bei einem Gerät ('nein, ich meinte …'), schalte das richtige und rufe learn_alias auf.\n"
             "Nutze dein Gedächtnis, um Wünsche passend zu erfüllen (z. B. Lieblings-Lichtfarbe), aber erwähne es nicht "
-            "ständig. Wenn du dir etwas merkst oder etwas vergisst, sag es dem Nutzer kurz.\n"
-            f"Dein Gedächtnis:\n{self.memory.as_prompt() if self.memory else 'nicht verfügbar'}\n"
+            "ständig. Wenn du dir etwas merkst oder etwas vergisst, sag es dem Nutzer kurz. Was nur die sprechende "
+            "Person betrifft, merkst du dir für sie; was alle betrifft, mit for_household.\n"
+            f"Dein Gedächtnis:\n{self.memory.as_prompt(person, self.people.names() if self.people else None) if self.memory else 'nicht verfügbar'}\n"
+            + (self.learner.prompt_block(person) + "\n" if self.learner else "")
+            +
             f"Eigene Widgets im HUD: {', '.join(w['title'] for w in self.widgets.items) if self.widgets and self.widgets.items else 'keine'}"
         )
 
-    async def chat(self, text: str, session: str = "hud", area: str | None = None, voice: bool = False) -> dict:
+    async def chat(self, text: str, session: str = "hud", area: str | None = None, voice: bool = False,
+                   person: str | None = None) -> dict:
         if not self.client:
             return {"reply": "Mir fehlt noch der Gemini-API-Schlüssel. Trag ihn bitte in der Konfiguration des Add-ons ein.",
                     "approvals": [], "actions": []}
         result = {"approvals": [], "actions": []}
         contents = self._history(session) + [types.Content(role="user", parts=[types.Part(text=text)])]
         config = types.GenerateContentConfig(
-            system_instruction=self._system(area, voice),
+            system_instruction=self._system(area, voice, person),
             tools=TOOLS,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=0.6,
@@ -230,16 +249,19 @@ class Brain:
             for fc in calls:
                 args = dict(fc.args or {})
                 try:
-                    out = await self._run_tool(fc.name, args, result)
+                    out = await self._run_tool(fc.name, args, result, person)
                 except Exception as err:  # noqa: BLE001
                     log.warning("Werkzeug %s fehlgeschlagen: %s", fc.name, err)
-                    out = {"error": str(err)}
+                    out = fail(str(err), "Es noch einmal versuchen oder anders formulieren.",
+                               "Bleibt der Fehler, steht er im Log der Jarvis-App.")
                 parts.append(types.Part.from_function_response(name=fc.name, response={"result": out}))
             contents.append(types.Content(role="user", parts=parts))
         else:
             reply = "Das wurde mir zu verschachtelt. Kannst du es einfacher formulieren?"
         self.sessions[session] = {"history": self._trim(contents), "t": time.time()}
         result["reply"] = reply or "Erledigt."
+        if self.learner and session != "briefing":
+            self.learner.transcript.add(person, text, result["reply"])
         return result
 
     async def _generate(self, contents, config):
@@ -280,13 +302,15 @@ class Brain:
     def _visible(self, entity_id: str) -> bool:
         return self.ha.is_visible(entity_id, self.respect_exposed)
 
-    async def _run_tool(self, name: str, args: dict, result: dict):
+    async def _run_tool(self, name: str, args: dict, result: dict, person: str | None = None):
         if name == "list_entities":
-            return self._list(args)
+            return self._list(args, person)
         if name == "get_state":
             eid = args.get("entity_id", "")
+            if eid in self.ha.states and not self._visible(eid):
+                return fail("Nicht für Jarvis freigegeben", not_exposed(self.ha.name(eid)))
             if not self._visible(eid):
-                return {"error": "Unbekannte oder nicht freigegebene Entität"}
+                return fail("Unbekannte Entität", "Mit list_entities nach dem richtigen Gerät suchen.")
             st = self.ha.states[eid]
             attrs = {k: v for k, v in (st.get("attributes") or {}).items() if k not in SKIP_ATTRS}
             text = json.dumps(attrs, ensure_ascii=False, default=str)
@@ -295,19 +319,20 @@ class Brain:
             return {"entity_id": eid, "name": self.ha.name(eid), "state": st.get("state"),
                     "area": self.ha.area_name(eid), "attributes": attrs}
         if name == "call_service":
-            return await self._call(args, result)
+            return await self._call(args, result, person)
         if name == "remember" and self.memory is not None:
-            item = self.memory.add(args.get("fact", ""), source="gespräch")
+            owner = "haushalt" if args.get("for_household") else person
+            item = self.memory.add(args.get("fact", ""), source="gespräch", person=owner)
             result.setdefault("memory", []).append(item["text"])
             self.on_change()
             return {"status": "ok", "id": item["id"]}
         if name == "forget" and self.memory is not None:
-            hits = self.memory.find(args.get("query", ""))
+            hits = self.memory.find(args.get("query", ""), person or "haushalt")
             if not hits:
-                return {"error": "Kein passender Eintrag gefunden"}
+                return fail("Kein passender Eintrag gefunden", "Im HUD unter Gedächtnis nachsehen und dort löschen.")
             if len(hits) > 1:
                 return {"error": "Mehrere Treffer, bitte genauer", "treffer": [h["text"] for h in hits[:5]]}
-            self.memory.remove(hits[0]["id"])
+            self.memory.remove(hits[0]["id"], person or "haushalt")
             self.on_change()
             return {"status": "ok", "vergessen": hits[0]["text"]}
         if name == "create_widget" and self.widgets is not None:
@@ -323,7 +348,11 @@ class Brain:
                                     for f in summary["findings"] if f["status"] == "open"][:10],
                     "hinweis": "Übernehmen geht im HUD unter Automations-Berater."}
         if name == "announce" and self.speakers is not None:
-            eid = await self.speakers.announce(args.get("message", ""), args.get("speaker"))
+            try:
+                eid = await self.speakers.announce(args.get("message", ""), args.get("speaker"))
+            except ValueError as err:
+                return fail(str(err), "Einen der verfügbaren Lautsprecher nennen oder in der Jarvis-Konfiguration "
+                                      "unter speakers ergänzen.")
             result["actions"].append({"entity_id": eid, "service": "tts.speak"})
             return {"status": "ok", "lautsprecher": self.ha.name(eid)}
         if name == "delete_widget" and self.widgets is not None:
@@ -331,13 +360,18 @@ class Brain:
             if ok:
                 self.on_change()
             return {"status": "ok"} if ok else {"error": "Kein Widget mit diesem Titel"}
-        return {"error": f"Unbekanntes Werkzeug {name}"}
+        if self.skills is not None:
+            out = await self.skills.run(name, args, result, person)
+            if out is not None:
+                return out
+        return fail(f"Unbekanntes Werkzeug {name}", "note_wish aufrufen und dem Nutzer einen anderen Weg nennen.")
 
-    def _list(self, args: dict) -> dict:
+    def _list(self, args: dict, person: str | None = None) -> dict:
         domain = (args.get("domain") or "").strip().lower()
         area = (args.get("area") or "").strip().lower()
         query = (args.get("query") or "").strip().lower()
         items = []
+        aliases = self.learner.aliases.lookup(person, query) if (self.learner and query) else []
         for eid, st in self.ha.states.items():
             if not self._visible(eid):
                 continue
@@ -347,7 +381,8 @@ class Brain:
             if area and area not in a.lower():
                 continue
             n = self.ha.name(eid)
-            if query and query not in n.lower() and query not in eid:
+            if query and query not in n.lower() and query not in eid and not any(
+                    a["entity_id"] == eid for a in aliases):
                 continue
             attrs = st.get("attributes") or {}
             unit = attrs.get("unit_of_measurement")
@@ -361,21 +396,36 @@ class Brain:
         for it in items:
             key = it["state"] if not any(ch.isdigit() for ch in it["state"]) else "messwert"
             counts[key] = counts.get(key, 0) + 1
+        if not total:
+            return {"total": 0, "entities": [], **fail(
+                "Nichts gefunden", "Anders benennen oder ohne Raum/Bereich suchen.",
+                "Ist das Gerät in Home Assistant nicht für Assist freigegeben, sieht Jarvis es nicht: "
+                "Einstellungen → Sprachassistenten → Entitäten freigeben.")}
         return {"total": total, "anzahl_nach_zustand": counts,
                 "davon_gruppen": sum(1 for it in items if it.get("gruppe")),
                 "entities": items[:60],
                 "hint": ("Für Anzahlen immer anzahl_nach_zustand verwenden, nicht selbst zählen. "
                          + ("Mehr als 60 Treffer, bitte genauer filtern." if total > 60 else ""))}
 
-    async def _call(self, args: dict, result: dict) -> dict:
+    async def _call(self, args: dict, result: dict, person: str | None = None) -> dict:
         domain = (args.get("domain") or "").strip()
         service = (args.get("service") or "").strip()
         eid = (args.get("entity_id") or "").strip()
         data = args.get("data") or {}
         if domain not in CONTROL_DOMAINS:
-            return {"error": f"Der Bereich {domain} ist für Jarvis nicht freigegeben"}
+            similar = [e for e in self.ha.states if e.split(".")[0] in ("script", "scene") and self._visible(e)
+                       and eid.split(".")[-1][:6] in e][:3]
+            return fail(f"Den Bereich {domain} darf Jarvis nicht schalten",
+                        "Ein Skript in Home Assistant anlegen, das die Aktion ausführt, und es für Assist "
+                        "freigeben; Skripte darf Jarvis starten.",
+                        ("Passende Skripte/Szenen: " + ", ".join(similar)) if similar else "")
+        if eid in self.ha.states and not self._visible(eid):
+            return fail("Nicht für Jarvis freigegeben", not_exposed(self.ha.name(eid)))
         if not self._visible(eid) or eid.split(".")[0] != domain:
-            return {"error": "Entität nicht gefunden, nicht freigegeben oder passt nicht zum Bereich"}
+            return fail("Entität nicht gefunden oder passt nicht zum Bereich",
+                        "Mit list_entities nach dem Gerät suchen; domain muss zum Anfang der entity_id passen.")
+        if self.ha.states[eid].get("state") == "unavailable":
+            return fail("Gerät nicht erreichbar", unavailable_hint(self.ha, eid))
         if domain in APPROVAL_DOMAINS:
             item = self.approvals.add(describe_action(self.ha, domain, service, eid),
                                       {"domain": domain, "service": service, "entity_id": eid, "data": data})
@@ -384,4 +434,7 @@ class Brain:
             return {"status": "pending_approval", "message": "Der Nutzer muss im HUD bestätigen."}
         await self.ha.call_service(domain, service, eid, data)
         result["actions"].append({"entity_id": eid, "service": f"{domain}.{service}"})
+        if self.learner and service in ("turn_on", "set_temperature", "set_cover_position", "volume_set",
+                                        "set_percentage"):
+            self.learner.usage.record(person, eid, service, data, self.ha.now().hour)
         return {"status": "ok"}

@@ -135,3 +135,10 @@ form.ask input:focus{outline:2px solid var(--cy2)}
 .sug details{font-size:12px;color:var(--dim)}
 .sug pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#081018;border:1px solid var(--edge);border-radius:6px;padding:6px;margin:4px 0 0;font-size:11px}
 .lost{position:sticky;top:0;z-index:20;background:#5a1f1f;color:#fff;padding:10px 16px;text-align:center;font-size:14px}
+
+.tabs{display:flex;gap:6px;margin:-2px 0 8px}
+.tab{background:#0c131b;border:1px solid var(--edge);color:var(--dim);border-radius:999px;padding:4px 12px;font:12px Inter,sans-serif;cursor:pointer}
+.tab.on{color:var(--ink);border-color:#5fe1ff}
+.mem li.learned{border-left:2px solid #5fe1ff;padding-left:8px}
+#rem button,#wishes button{position:absolute;top:6px;right:6px;background:none;border:0;color:var(--dim);cursor:pointer;font-size:16px;line-height:1;padding:4px 6px}
+#rem li,#wishes li{position:relative}

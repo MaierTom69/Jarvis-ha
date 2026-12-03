@@ -92,7 +92,10 @@
 
     renderWidgets(d.widgets || []);
     renderAdvisor(d.advisor);
-    renderMemory(d.memory || []);
+    renderMemory(d.memory || [], d.person);
+    renderReminders(d.reminders || []);
+    renderWishes(d.wishes || []);
+    renderLearning(d.learning);
 
     $('calcard').hidden = !d.calendar.length;
     $('cal').innerHTML = d.calendar.map(c => `<div class="ev"><b>${esc(c.time)}</b><span>${esc(c.title)}</span></div>`).join('');
@@ -196,18 +199,68 @@
   });
 
   // ---------- Gedächtnis ----------
-  function renderMemory(items) {
-    $('memcount').textContent = items.length ? `${items.length} Einträge` : 'was Jarvis über dich weiß';
-    $('mem').innerHTML = items.length ? items.slice().reverse().map(m => `<li>${esc(m.text)}<small>${new Date(m.created * 1000).toLocaleDateString('de-DE')} · ${esc(m.source === 'hud' ? 'von Hand' : 'im Gespräch')}</small><button data-id="${esc(m.id)}" aria-label="Vergessen" title="Vergessen">×</button></li>`).join('')
+  let memTab = 'me', memItems = [], memPerson = null;
+  function renderMemory(items, person) {
+    memItems = items; memPerson = person && person.id ? person : null;
+    const mine = items.filter(m => (m.person || 'haushalt') !== 'haushalt'), home = items.filter(m => (m.person || 'haushalt') === 'haushalt');
+    const meBtn = document.querySelector('#memtabs [data-tab="me"]');
+    meBtn.textContent = memPerson ? `${memPerson.name} (${mine.length})` : 'Meins';
+    meBtn.hidden = !memPerson;
+    if (!memPerson) memTab = 'haushalt';
+    document.querySelector('#memtabs [data-tab="haushalt"]').textContent = `Haushalt (${home.length})`;
+    document.querySelectorAll('#memtabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === memTab));
+    const list = memTab === 'me' ? mine : home;
+    const src = {hud: 'von Hand', gelernt: 'gelernt', 'gespräch': 'im Gespräch'};
+    $('memcount').textContent = memPerson ? `nur ${memPerson.name} und Haushalt sehen das` : 'was Jarvis über euch weiß';
+    $('mem').innerHTML = list.length ? list.slice().reverse().map(m => `<li${m.source === 'gelernt' ? ' class="learned"' : ''}>${esc(m.text)}<small>${new Date(m.created * 1000).toLocaleDateString('de-DE')} · ${esc(src[m.source] || 'im Gespräch')}</small><button data-id="${esc(m.id)}" aria-label="Vergessen" title="Vergessen">×</button></li>`).join('')
       : '<li class="empty">Noch leer. Sag „Merk dir: …“ oder trag unten etwas ein.</li>';
   }
+  $('memtabs').addEventListener('click', e => {
+    const b = e.target.closest('.tab'); if (!b) return; memTab = b.dataset.tab; renderMemory(memItems, memPerson);
+  });
+
+  // ---------- Timer, Wunschliste, Lernen ----------
+  function renderReminders(list) {
+    $('remcard').hidden = !list.length;
+    $('remcount').textContent = list.length ? `${list.length} offen` : '';
+    const now = Date.now() / 1000;
+    $('rem').innerHTML = list.map(r => `<li>${r.kind === 'timer' ? '⏱ ' : '🔔 '}${esc(r.text)}<small>${r.kind === 'timer' ? 'noch ' + esc(r.left) : new Date(r.due_ts * 1000).toLocaleString('de-DE', {weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})} · ${r.via === 'push' ? 'Push' : r.via === 'both' ? 'Durchsage + Push' : 'Durchsage'}</small><button data-rid="${esc(r.id)}" aria-label="Löschen" title="Löschen">×</button></li>`).join('');
+  }
+  $('rem').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-rid]'); if (!b) return;
+    try { await fetch('api/reminders/' + encodeURIComponent(b.dataset.rid), {method: 'DELETE'}); } catch (err) { addMsg('j', 'Löschen fehlgeschlagen.', true); }
+  });
+  function renderWishes(list) {
+    $('wishcard').hidden = !list.length;
+    $('wishcount').textContent = list.length ? `${list.length} Wünsche` : '';
+    $('wishes').innerHTML = list.slice().reverse().map(w => `<li>${esc(w.text)}${w.count > 1 ? ` <b>×${w.count}</b>` : ''}<small>${new Date(w.t * 1000).toLocaleDateString('de-DE')}${w.idea ? ' · Idee: ' + esc(w.idea) : ''}</small><button data-wid="${esc(w.id)}" aria-label="Erledigt" title="Erledigt oder verwerfen">✓</button></li>`).join('');
+  }
+  $('wishes').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-wid]'); if (!b) return;
+    try { await post(`api/wishes/${encodeURIComponent(b.dataset.wid)}/done`, {}); } catch (err) { addMsg('j', 'Speichern fehlgeschlagen.', true); }
+  });
+  function renderLearning(l) {
+    if (!l) { $('learninfo').textContent = ''; return; }
+    const parts = [];
+    if (l.aliases) parts.push(`${l.aliases} eigene Begriffe`);
+    if (l.habits && l.habits.length) parts.push(`${l.habits.length} Gewohnheiten erkannt`);
+    parts.push(l.last_run ? 'zuletzt gelernt ' + new Date(l.last_run * 1000).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : 'lernt jede Nacht aus den Gesprächen');
+    $('learninfo').textContent = parts.join(' · ');
+    $('learninfo').title = (l.habits || []).join('\n');
+  }
+  $('learnrun').addEventListener('click', async () => {
+    $('learnrun').disabled = true;
+    try { const r = await post('api/learning/run', {}); const n = Object.values(r || {}).reduce((a, x) => a + ((x && x.neu) ? x.neu.length : 0), 0); addMsg('j', r && r.error ? r.error : (n ? `${n} neue Einträge gelernt.` : 'Nichts Neues zu lernen.'), !!(r && r.error)); }
+    catch (err) { addMsg('j', 'Lernen fehlgeschlagen.', true); }
+    $('learnrun').disabled = false;
+  });
   $('mem').addEventListener('click', async e => {
     const b = e.target.closest('button[data-id]'); if (!b) return;
     try { await fetch('api/memory/' + encodeURIComponent(b.dataset.id), {method: 'DELETE'}); } catch (err) { addMsg('j', 'Löschen fehlgeschlagen.', true); }
   });
   $('memadd').addEventListener('submit', async e => {
     e.preventDefault(); const t = $('memtext').value.trim(); if (!t) return;
-    try { await post('api/memory', {text: t}); $('memtext').value = ''; } catch (err) { addMsg('j', 'Merken fehlgeschlagen: ' + err.message, true); }
+    try { await post('api/memory', {text: t, household: memTab === 'haushalt'}); $('memtext').value = ''; } catch (err) { addMsg('j', 'Merken fehlgeschlagen: ' + err.message, true); }
   });
 
   // ---------- Geräte schalten ----------

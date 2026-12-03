@@ -32,6 +32,28 @@ gebaut für den Raspberry Pi 5.
 - **Neu (0.5):** Durchsagen auf Lautsprechern im Haus (HomePod, Küche, Garten) per Sprache:
   „Sag in der Küche, dass das Essen fertig ist“.
 
+- **Neu (Etappe 5, 0.6):** Neue Werkzeuge:
+  - Kalender lesen, To-do-Listen lesen, ergänzen und abhaken
+  - Verlauf („Wie kalt war es heute Nacht?“)
+  - Push aufs Handy einer Person
+  - Timer und Erinnerungen als Durchsage oder Push; sie überstehen einen Neustart
+  - Kamerabild deuten („Wer steht vor der Tür?“)
+  - Morgen-Briefing, auf Wunsch täglich zu einer festen Uhrzeit
+  - Musik über Music Assistant
+- **Neu (0.6):** **Getrenntes Gedächtnis pro Person.**
+  - Jarvis erkennt, wer spricht: im HUD am angemeldeten HA-Benutzer, bei Assist über die Integration.
+  - Jede Person sieht nur ihre eigenen Einträge und die des Haushalts.
+  - Gesprächsverlauf, Timer und Erinnerungen sind ebenfalls getrennt.
+- **Neu (0.6):** **Jarvis lernt dazu.**
+  - Eigene Begriffe nach Korrekturen („nein, ich meinte die Stehlampe“)
+  - Gewohnheiten beim Schalten: Helligkeit, Farbtemperatur und Temperatur je Tageszeit
+  - Nächtlicher Lernlauf: pro Person ein Gemini-Aufruf über die Gespräche des Tages. Die gelernten Einträge
+    sind im HUD markiert und lassen sich löschen.
+- **Neu (0.6):** **Lösungsvorschläge.**
+  - Geht etwas nicht, nennt Jarvis den Grund und konkrete Wege, z. B. die Entität freigeben, die Batterie
+    prüfen oder ein Skript anlegen.
+  - Anfragen ohne passendes Werkzeug landen auf der Wunschliste „Was Jarvis noch nicht kann“ im HUD.
+
 ## Installation auf dem Raspberry Pi (lokales Add-on)
 
 1. In Home Assistant das Add-on **Samba share** oder **Advanced SSH & Web Terminal** installieren.
