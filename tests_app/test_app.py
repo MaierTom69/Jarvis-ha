@@ -141,6 +141,16 @@ def test_format_events_sorted():
     assert [e["titel"] for e in ev] == ["Bio", "Papier"] and ev[0]["kalender"] == "Abfall"
 
 
+def test_format_events_relative_days():
+    from datetime import date
+    resp = {"calendar.abfall": {"events": [{"start": "2026-12-03", "summary": "Restmüll"},
+                                           {"start": "2026-12-04T07:00:00+01:00", "summary": "Bio"},
+                                           {"start": "2026-12-08", "summary": "Papier"}]}}
+    ev = format_events(resp, {"calendar.abfall": "Abfall"}, date(2026, 12, 3))
+    assert [(e["tag"], e["wann"]) for e in ev] == [("heute", "Do 03.12."), ("morgen", "Fr 04.12. 07:00"),
+                                                   ("in 5 Tagen", "Di 08.12.")]
+
+
 # ---------- Lernen ----------
 def test_secret_filter():
     assert looks_secret("Der WLAN-Passwort ist geheim")
@@ -186,3 +196,42 @@ def test_transcript_and_wishes(tmp_path):
     a = w.add("maier", "Pizza bestellen", "Lieferdienst-Integration")
     assert w.add("alex", "pizza bestellen")["count"] == 2
     assert w.set_done(a["id"]) and w.items[0]["done"]
+
+
+# ---------- Durchsagen ----------
+class _FakeHA:
+    def __init__(self, platform):
+        self.states = {"media_player.homepod": {"state": "idle"}}
+        self.entity_platform = {"media_player.homepod": platform}
+        self.calls = []
+
+    def name(self, e):
+        return e
+
+    def area_name(self, e):
+        return None
+
+    async def rest_post(self, path, body):
+        self.calls.append(("POST", path, body["message"]))
+        return {"url": "https://ha.example:8123/api/tts_proxy/x.mp3"}
+
+    async def call_service(self, domain, service, entity_id=None, data=None, return_response=False):
+        self.calls.append((domain, service, entity_id, data))
+
+
+def test_announce_music_assistant_without_chime():
+    from speakers import Speakers
+    ha = _FakeHA("music_assistant")
+    sp = Speakers(ha, {"speakers": ["media_player.homepod"], "default_speaker": "media_player.homepod"})
+    asyncio.run(sp.announce("Dein Timer ist abgelaufen."))
+    assert ha.calls[0] == ("POST", "/tts_get_url", "Dein Timer ist abgelaufen.")
+    assert ha.calls[1][:3] == ("music_assistant", "play_announcement", "media_player.homepod")
+    assert ha.calls[1][3]["use_pre_announce"] is False
+
+
+def test_announce_other_player_uses_tts_speak():
+    from speakers import Speakers
+    ha = _FakeHA("sonos")
+    sp = Speakers(ha, {"speakers": ["media_player.homepod"], "default_speaker": "media_player.homepod"})
+    asyncio.run(sp.announce("Test"))
+    assert ha.calls[0][:2] == ("tts", "speak")
