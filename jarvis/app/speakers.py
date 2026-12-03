@@ -1,4 +1,6 @@
 """Durchsagen: Jarvis spricht über Lautsprecher im Haus (HomePod, Sonos, WiiM … über tts.speak)."""
+from __future__ import annotations
+
 import logging
 
 log = logging.getLogger("jarvis.speakers")
@@ -49,12 +51,33 @@ class Speakers:
         if not eid:
             raise ValueError("Lautsprecher nicht gefunden. Verfügbar: " +
                              ", ".join(f"{d['name']} ({d['raum'] or 'ohne Raum'})" for d in self.describe()[:10]))
+        options = {"voice": self.voice} if self.voice else {}
+        if self.ha.entity_platform.get(eid) == "music_assistant":
+            # Direkt über Music Assistant, ohne Vorab-Gong: Ein im Player eingestellter Gong
+            # (z. B. für die Einsatzalarmierung) bleibt der Alarmierung vorbehalten.
+            try:
+                await self._announce_ma(eid, message, options)
+                log.info("Durchsage auf %s (Music Assistant): %s", eid, message[:60])
+                return eid
+            except Exception as err:  # noqa: BLE001
+                log.warning("Durchsage über Music Assistant fehlgeschlagen (%s), versuche tts.speak", err)
         data = {"media_player_entity_id": eid, "message": message, "language": self.language, "cache": True}
-        if self.voice:
-            data["options"] = {"voice": self.voice}
+        if options:
+            data["options"] = options
         await self.ha.call_service("tts", "speak", self.tts_entity, data)
         log.info("Durchsage auf %s: %s", eid, message[:60])
         return eid
+
+    async def _announce_ma(self, eid: str, message: str, options: dict):
+        body = {"engine_id": self.tts_entity, "message": message, "language": self.language, "cache": True}
+        if options:
+            body["options"] = options
+        res = await self.ha.rest_post("/tts_get_url", body)
+        url = (res or {}).get("url")
+        if not url:
+            raise RuntimeError("keine TTS-Adresse erhalten")
+        await self.ha.call_service("music_assistant", "play_announcement", eid,
+                                   {"url": url, "use_pre_announce": False})
 
 
 async def log_wake_words(ha):

@@ -94,22 +94,33 @@ def resolve_by_name(query: str | None, candidates: dict[str, str]) -> str | None
     return None
 
 
-def format_events(response: dict, names: dict[str, str]) -> list[dict]:
+WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+TAGE = {0: "heute", 1: "morgen", 2: "übermorgen"}
+
+
+def format_events(response: dict, names: dict[str, str], today=None) -> list[dict]:
+    """Termine sortiert, mit deutschem Wochentag und relativem Tag (heute/morgen/übermorgen)."""
     out = []
     for eid, data in (response or {}).items():
         for ev in (data or {}).get("events", []):
             start = str(ev.get("start", ""))
             allday = len(start) == 10
+            tag = None
             try:
                 dt = datetime.fromisoformat(start) if not allday else datetime.fromisoformat(start + "T00:00")
-                when = dt.strftime("%a %d.%m.") + ("" if allday else dt.strftime(" %H:%M"))
+                when = f"{WOCHENTAGE[dt.weekday()]} {dt:%d.%m.}" + ("" if allday else dt.strftime(" %H:%M"))
+                if today is not None:
+                    delta = (dt.date() - today).days
+                    tag = TAGE.get(delta) or (f"in {delta} Tagen" if delta > 0 else "vorbei")
             except ValueError:
                 when = start
-            out.append({"kalender": names.get(eid, eid), "wann": when, "titel": ev.get("summary", ""),
+            out.append({"kalender": names.get(eid, eid), "tag": tag, "wann": when, "titel": ev.get("summary", ""),
                         "ort": ev.get("location") or None, "_sort": start})
     out.sort(key=lambda e: e["_sort"])
     for e in out:
         e.pop("_sort")
+        if e["tag"] is None:
+            e.pop("tag")
     return out[:MAX_EVENTS]
 
 
@@ -212,7 +223,7 @@ class Skills:
                                           {"start_date_time": start.isoformat(),
                                            "end_date_time": (start + timedelta(days=days)).isoformat()},
                                           return_response=True)
-        events = format_events(resp, cals)
+        events = format_events(resp, cals, self.ha.now().date())
         return {"zeitraum_tage": days, "termine": events} if events else {"zeitraum_tage": days, "termine": [],
                                                                          "hinweis": "Keine Termine"}
 
