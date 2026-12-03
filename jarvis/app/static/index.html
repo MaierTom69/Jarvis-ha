@@ -76,6 +76,10 @@
       <h2>Sprachgeräte <span>Assist</span></h2>
       <div id="sats"></div>
     </section>
+    <section class="card" id="remcard" hidden>
+      <h2>Timer &amp; Erinnerungen <span id="remcount"></span></h2>
+      <ul class="mem" id="rem"></ul>
+    </section>
     <section class="card" id="calcard" hidden>
       <h2>Heute <span>Kalender</span></h2>
       <div id="cal"></div>
@@ -94,11 +98,21 @@
   </section>
   <section class="card">
     <h2>Gedächtnis <span id="memcount">was Jarvis über dich weiß</span></h2>
+    <div class="tabs" id="memtabs" role="tablist">
+      <button type="button" class="tab on" data-tab="me" role="tab">Meins</button>
+      <button type="button" class="tab" data-tab="haushalt" role="tab">Haushalt</button>
+    </div>
     <ul class="mem" id="mem"></ul>
     <form class="memadd" id="memadd">
       <input id="memtext" maxlength="300" autocomplete="off" placeholder="Etwas hinzufügen …" aria-label="Neuer Gedächtnis-Eintrag">
       <button class="btn" type="submit">Merken</button>
     </form>
+    <p class="hint" id="learninfo"></p>
+    <button class="link" id="learnrun" type="button">Jetzt aus den heutigen Gesprächen lernen</button>
+  </section>
+  <section class="card" id="wishcard" hidden>
+    <h2>Was Jarvis noch nicht kann <span id="wishcount"></span></h2>
+    <ul class="mem" id="wishes"></ul>
   </section>
 </div>
 <details class="card setup" id="setup">

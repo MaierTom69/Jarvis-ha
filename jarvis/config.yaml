@@ -1,5 +1,5 @@
 name: Jarvis
-version: "0.5.3"
+version: "0.6.0"
 slug: jarvis
 description: Persönlicher Sprachassistent mit HUD-Dashboard und Google Gemini
 url: https://github.com/MaierTom69/Jarvis-ha
@@ -36,6 +36,14 @@ options:
   hud_reply_speaker: ""
   tts_entity: tts.piper
   tts_voice: de_DE-thorsten-medium
+  camera_entity: ""
+  notify_targets: []
+  device_persons: []
+  briefing_time: ""
+  briefing_via: speaker
+  briefing_speaker: ""
+  briefing_entities: []
+  learning_time: "03:30"
 schema:
   gemini_api_key: password
   gemini_model: str
@@ -56,3 +64,14 @@ schema:
   hud_reply_speaker: str?
   tts_entity: str
   tts_voice: str?
+  camera_entity: str?
+  notify_targets:
+    - str
+  device_persons:
+    - str
+  briefing_time: match(^(\d{1,2}:\d{2})?$)?
+  briefing_via: list(speaker|push|both)
+  briefing_speaker: str?
+  briefing_entities:
+    - str
+  learning_time: match(^(\d{1,2}:\d{2})?$)?

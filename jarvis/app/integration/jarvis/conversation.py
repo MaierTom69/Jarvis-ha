@@ -72,6 +72,7 @@ class JarvisConversationEntity(conversation.ConversationEntity):
             "language": user_input.language,
             "device_id": user_input.device_id,
             "satellite_id": user_input.satellite_id,
+            "user_id": user_input.context.user_id if user_input.context else None,
             "area": self._area_for(user_input),
         }
         session = async_get_clientsession(self.hass)

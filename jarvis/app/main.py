@@ -15,6 +15,10 @@ from brain import CONTROL_DOMAINS, Approvals, Brain
 from dashboard import Dashboard
 from ha import HAClient
 from advisor import Advisor
+from learning import Learner
+from people import People
+from reminders import Scheduler
+from skills import Skills
 from speakers import Speakers, log_wake_words
 from store import Memory, Widgets
 from voice import Voice, VoiceError
@@ -85,7 +89,7 @@ async def only_ingress(request, handler):
 class App:
     def __init__(self):
         self.opts = load_options()
-        self.clients: set[web.WebSocketResponse] = set()
+        self.clients: dict[web.WebSocketResponse, str | None] = {}  # WebSocket -> Person
         self.approvals = Approvals()
         self._push_task = None
         self._locks: dict[str, asyncio.Lock] = {}
@@ -107,12 +111,24 @@ class App:
         self.hud_speaker = (self.opts.get("hud_reply_speaker") or "").strip() or None
         self.dash.advisor = self.advisor
         self.voice = Voice(self.ha, self.opts.get("voice_pipeline", ""))
+        # Etappe 5: Personen, Lernen, Zeitplan und neue Werkzeuge
+        self.people = People(self.ha, self.opts)
+        self.brain.people = self.people
+        self.learner = Learner(bootstrap.DATA_DIR, self.memory, self.people, self.brain)
+        self.brain.learner = self.learner
+        self.scheduler = Scheduler(self.ha, bootstrap.DATA_DIR, self._fire, {
+            "briefing": ((self.opts.get("briefing_time") or "").strip() or None, self._briefing),
+            "lernen": ((self.opts.get("learning_time") or "03:30").strip() or None, self.learner.run),
+        })
+        self.skills = Skills(self.ha, self.brain, self.opts, self.people, self.speakers, self.scheduler, self.learner)
+        self.brain.skills = self.skills
         self.ha.on_change(self._on_change)
         self.integration = "disabled"
         if self.opts.get("install_integration", True):
             self.integration = bootstrap.install_integration()
         self.tasks = [asyncio.create_task(self.ha.run()), asyncio.create_task(self._system_loop()),
                       asyncio.create_task(self.advisor.schedule_loop()),
+                      asyncio.create_task(self.scheduler.loop()),
                       asyncio.create_task(log_wake_words(self.ha)),
                       asyncio.create_task(bootstrap.ensure_sidebar(self.session, bool(self.opts.get("show_in_sidebar", True)))),
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
@@ -140,12 +156,52 @@ class App:
 
     async def _push(self, delay: float):
         await asyncio.sleep(delay)
-        data = json.dumps({"type": "dashboard", "data": await self.dash.snapshot(self.brain)}, ensure_ascii=False)
-        for ws in list(self.clients):
+        base = await self.dash.snapshot(self.brain)
+        cache: dict = {}
+        for ws, person in list(self.clients.items()):
+            if person not in cache:
+                cache[person] = json.dumps({"type": "dashboard", "data": {**base, **self.personal(person)}},
+                                           ensure_ascii=False)
             try:
-                await ws.send_str(data)
+                await ws.send_str(cache[person])
             except (ConnectionError, RuntimeError):
-                self.clients.discard(ws)
+                self.clients.pop(ws, None)
+
+    # ---------- Personen ----------
+    def hud_person(self, request) -> str | None:
+        """Wer das HUD geöffnet hat: Home Assistant schickt über Ingress den angemeldeten Benutzer mit."""
+        return self.people.from_user(request.headers.get("X-Remote-User-Id"))
+
+    def personal(self, person: str | None) -> dict:
+        """Was nur die jeweilige Person im HUD sieht."""
+        return {
+            "person": {"id": person, "name": self.people.name(person) if person else None},
+            "memory": self.memory.visible(person),
+            "reminders": self.scheduler.reminders.describe(person),
+            "wishes": [w for w in self.learner.wishes.items if not w.get("done")][-30:],
+            "learning": {"aliases": len(self.learner.aliases.for_person(person)),
+                         "habits": self.learner.usage.habits(person)[:8],
+                         "last_run": self.learner.last_run.get("t")},
+        }
+
+    async def _fire(self, reminder: dict):
+        await self.skills.fire(reminder)
+        self._schedule_push(0)
+
+    async def _briefing(self):
+        """Tägliches Morgen-Briefing (Option briefing_time) als Durchsage und/oder Push."""
+        res = await self.brain.chat("Gib mir das Morgen-Briefing für heute.", session="briefing", voice=True)
+        text = res.get("reply") or ""
+        via = (self.opts.get("briefing_via") or "speaker").strip()
+        if via in ("speaker", "both"):
+            await self.speakers.announce(text, (self.opts.get("briefing_speaker") or "").strip() or None)
+        if via in ("push", "both"):
+            for person in self.people.persons():
+                try:
+                    await self.skills.notify(person, text, "Morgen-Briefing")
+                except LookupError:
+                    pass
+        self.brain.reset("briefing")
 
     async def broadcast(self, msg: dict):
         data = json.dumps(msg, ensure_ascii=False)
@@ -153,7 +209,7 @@ class App:
             try:
                 await ws.send_str(data)
             except (ConnectionError, RuntimeError):
-                self.clients.discard(ws)
+                self.clients.pop(ws, None)
 
     async def _system_loop(self):
         while True:
@@ -167,18 +223,20 @@ class App:
         return web.FileResponse(STATIC / "index.html")
 
     async def get_dashboard(self, request):
-        return web.json_response(await self.dash.snapshot(self.brain))
+        return web.json_response({**await self.dash.snapshot(self.brain), **self.personal(self.hud_person(request))})
 
     async def websocket(self, request):
         ws = web.WebSocketResponse(heartbeat=30)
         await ws.prepare(request)
-        self.clients.add(ws)
+        person = self.hud_person(request)
+        self.clients[ws] = person
         try:
-            await ws.send_json({"type": "dashboard", "data": await self.dash.snapshot(self.brain)})
+            await ws.send_json({"type": "dashboard", "data": {**await self.dash.snapshot(self.brain),
+                                                              **self.personal(person)}})
             async for _ in ws:
                 pass
         finally:
-            self.clients.discard(ws)
+            self.clients.pop(ws, None)
         return ws
 
     async def chat(self, request):
@@ -186,7 +244,8 @@ class App:
         text = str(body.get("text", "")).strip()[:2000]
         if not text:
             raise web.HTTPBadRequest(text="Leere Nachricht")
-        return web.json_response(await self._ask(text, session="hud"))
+        person = self.hud_person(request)
+        return web.json_response(await self._ask(text, session=f"hud:{person}", person=person))
 
     async def conversation_ping(self, request):
         return web.json_response({"ok": True, "name": self.brain.name})
@@ -196,10 +255,11 @@ class App:
         body = await request.json()
         text = str(body.get("text", "")).strip()[:2000]
         area = body.get("area") or None
+        person = self.people.resolve(body.get("user_id"), body.get("device_id"), body.get("satellite_id"))
         session = "conv:" + str(body.get("conversation_id") or "default")
         source = area or "Sprachgerät"
         await self.broadcast({"type": "activity", "phase": "thinking", "source": source, "text": text})
-        result = await self._ask(text, session=session, area=area, voice=True)
+        result = await self._ask(text, session=session, area=area, voice=True, person=person)
         await self.broadcast({"type": "activity", "phase": "reply", "source": source, "text": text,
                               "reply": result["reply"], "approvals": result.get("approvals", [])})
         return web.json_response({"reply": result["reply"], "continue_conversation": False})
@@ -253,7 +313,8 @@ class App:
             log.info("HUD-Sprache: nichts erkannt (%d Bytes Audio)", len(pcm))
             return web.json_response({"error": "Ich habe nichts verstanden."})
         log.info("HUD-Sprache erkannt: %s", text[:80])
-        result = await self._ask(text, session="hud", voice=True)
+        person = self.hud_person(request)
+        result = await self._ask(text, session=f"hud:{person}", voice=True, person=person)
         audio = None
         try:
             if self.hud_speaker:
@@ -294,14 +355,15 @@ class App:
     async def memory_add(self, request):
         body = await request.json()
         try:
-            item = self.memory.add(body.get("text", ""), source="hud")
+            owner = "haushalt" if body.get("household") else self.hud_person(request)
+            item = self.memory.add(body.get("text", ""), source="hud", person=owner)
         except ValueError as err:
             raise web.HTTPBadRequest(text=str(err))
         self._schedule_push(0)
         return web.json_response(item)
 
     async def memory_delete(self, request):
-        ok = self.memory.remove(request.match_info["memory_id"])
+        ok = self.memory.remove(request.match_info["memory_id"], self.hud_person(request) or "haushalt")
         self._schedule_push(0)
         return web.json_response({"ok": ok})
 
@@ -322,8 +384,26 @@ class App:
         return web.json_response({"ok": self.advisor.set_status(request.match_info["fid"], str(body.get("status")))})
 
     async def chat_reset(self, request):
-        self.brain.reset("hud")
+        self.brain.reset(f"hud:{self.hud_person(request)}")
         return web.json_response({"ok": True})
+
+    async def reminder_delete(self, request):
+        hit = self.scheduler.reminders.cancel(request.match_info["rid"], self.hud_person(request) or "haushalt")
+        self._schedule_push(0)
+        return web.json_response({"ok": bool(hit)})
+
+    async def learning_run(self, request):
+        return web.json_response(await self.learner.run())
+
+    async def wish_done(self, request):
+        ok = self.learner.wishes.set_done(request.match_info["wid"])
+        self._schedule_push(0)
+        return web.json_response({"ok": ok})
+
+    async def wish_delete(self, request):
+        ok = self.learner.wishes.remove(request.match_info["wid"])
+        self._schedule_push(0)
+        return web.json_response({"ok": ok})
 
     async def approve(self, request):
         body = await request.json()
@@ -395,6 +475,10 @@ def main():
         web.delete("/api/memory/{memory_id}", a.memory_delete),
         web.delete("/api/widgets/{widget_id}", a.widget_delete),
         web.post("/api/advisor/run", a.advisor_run),
+        web.delete("/api/reminders/{rid}", a.reminder_delete),
+        web.post("/api/learning/run", a.learning_run),
+        web.post("/api/wishes/{wid}/done", a.wish_done),
+        web.delete("/api/wishes/{wid}", a.wish_delete),
         web.post("/api/advisor/{fid}/apply", a.advisor_apply),
         web.post("/api/advisor/{fid}/status", a.advisor_status),
         web.get("/api/conversation/ping", a.conversation_ping),
