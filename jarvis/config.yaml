@@ -2,7 +2,7 @@ name: Jarvis
 version: "0.5.3"
 slug: jarvis
 description: Persönlicher Sprachassistent mit HUD-Dashboard und Google Gemini
-url: https://github.com/einsatzzentraleneuoetting-lgtm/jarvis-ha
+url: https://github.com/MaierTom69/Jarvis-ha
 arch:
   - aarch64
   - amd64
