@@ -15,8 +15,8 @@ from store import JsonStore
 log = logging.getLogger("jarvis.butler")
 
 RULES = {
-    "klingel": {"name": "Klingel: Kamerabild ansagen", "default": True,
-                "hint": "Ergänzt die Klingel-Automation um eine Beschreibung, wer vor der Tür steht."},
+    "klingel": {"name": "Klingel-Durchsage mit Kamerabild", "default": True, "urgent": True,
+                "hint": "Sagt beim Klingeln in der Küche, wer vor der Tür steht (Kamerabild)."},
     "willkommen": {"name": "Begrüßung an der Haustür", "default": True,
                    "hint": "Gesichtserkennung am Eingang, nur wenn die Person vorher weg war."},
     "nina": {"name": "NINA-Warnungen", "default": True, "urgent": True,
@@ -107,6 +107,10 @@ class Butler:
         self.quiet = parse_quiet(opts.get("quiet_hours", "22:00-07:00"))
         self.max_per_hour = max(1, int(opts.get("butler_max_per_hour") or 6))
         self.speaker = (opts.get("butler_speaker") or "").strip() or None
+        self.doorbell_speaker = (opts.get("butler_doorbell_speaker") or "media_player.kuche").strip() or None
+        self.doorbell_volume = opts.get("butler_doorbell_volume", 60)
+        self.push_persons = [p.strip().removeprefix("person.") for p in (opts.get("butler_push_persons") or ["maier"])
+                             if p and p.strip()]
         self.camera = (opts.get("camera_entity") or "camera.eingang").strip()
         self.window_opt = [e for e in (opts.get("butler_windows") or []) if e]
         self.outdoor_opt = (opts.get("outdoor_temp_entity") or "").strip() or None
@@ -199,21 +203,26 @@ class Butler:
                 self._unusual(eid)
 
     async def _doorbell(self):
-        if not self._cool("klingel", 60):
+        """Klingeln: sofort sagen, wer vor der Tür steht. Nur ohne Kamerabeschreibung kommt ein kurzer Hinweis."""
+        if not self._cool("klingel", 30):
             return
+        bell = {"speaker": self.doorbell_speaker, "volume": self.doorbell_volume, "urgent": True}
+        desc = ""
         if self.quota is not None and self.quota.exhausted():
             log.info("Klingel: Gemini-Kontingent erschöpft, keine Kamerabeschreibung")
-            return
-        await asyncio.sleep(2)  # Bild nach dem Klingeln, nicht davor
-        try:
-            desc = await self.skills.describe_camera(self.camera, DOORBELL_PROMPT, prompt_is_full=True)
-        except Exception as err:  # noqa: BLE001
-            log.warning("Klingel: Kamerabild nicht auswertbar: %s", err)
-            return
+        else:
+            try:
+                desc = (await self.skills.describe_camera(self.camera, DOORBELL_PROMPT, prompt_is_full=True))
+            except Exception as err:  # noqa: BLE001
+                log.warning("Klingel: Kamerabild nicht auswertbar: %s", err)
         desc = desc.strip().rstrip(".")
-        if not desc or "niemand zu sehen" in desc.lower():
-            return
-        await self.deliver("klingel", f"An der Tür: {desc}.", via="speaker")
+        if not desc:
+            text = "Es klingelt an der Haustür."
+        elif "niemand zu sehen" in desc.lower():
+            text = "Es hat geklingelt, vor der Tür ist aber niemand zu sehen."
+        else:
+            text = f"An der Tür: {desc}."
+        await self.deliver("klingel", text, via="speaker", **bell)
 
     async def _welcome(self, name: str):
         person = self.people.match(name) if self.people else None
@@ -254,8 +263,9 @@ class Butler:
         return True
 
     # ---------- Zustellung ----------
-    async def deliver(self, rid: str, text: str, via: str = "push", urgent: bool = False, quiet_ok: bool = True):
-        """Durchsage und/oder Push. In der Ruhezeit nur Push (Warnungen bleiben laut)."""
+    async def deliver(self, rid: str, text: str, via: str = "push", urgent: bool = False, quiet_ok: bool = True,
+                      speaker: str | None = None, volume: int | None = None):
+        """Durchsage und/oder Push (nur an butler_push_persons). In der Ruhezeit nur Push, außer bei urgent."""
         now = time.time()
         while self.sent and now - self.sent[0] > 3600:
             self.sent.popleft()
@@ -271,13 +281,13 @@ class Butler:
         done = []
         if via in ("speaker", "both"):
             try:
-                await self.speakers.announce(text, self.speaker)
+                await self.speakers.announce(text, speaker or self.speaker, volume=volume)
                 done.append("Durchsage")
             except Exception as err:  # noqa: BLE001
                 log.warning("Butler-Durchsage fehlgeschlagen: %s", err)
                 via = "push" if via == "speaker" else via
         if via in ("push", "both"):
-            for person in (self.people.persons() if self.people else {}):
+            for person in self.push_persons:
                 try:
                     await self.skills.notify(person, text, "Jarvis")
                     done.append(f"Push {self.people.name(person)}")

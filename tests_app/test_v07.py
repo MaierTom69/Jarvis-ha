@@ -168,6 +168,7 @@ class FakeHAB:
     def __init__(self, now):
         self._now = now
         self.states = {"binary_sensor.nina_warning_x_1": {"state": "off", "attributes": {}},
+                       "binary_sensor.eingang_besucher": {"state": "off"},
                        "binary_sensor.fenster_bad": {"state": "off",
                                                      "attributes": {"device_class": "window", "friendly_name": "Bad"}},
                        "input_boolean.waschmaschine_lauft": {"state": "on"},
@@ -185,15 +186,23 @@ class FakeHAB:
 class FakeSpeakers:
     def __init__(self):
         self.said = []
+        self.where = []
 
-    async def announce(self, text, speaker=None):
+    async def announce(self, text, speaker=None, volume=None):
         self.said.append(text)
+        self.where.append((speaker, volume))
         return "media_player.x"
 
 
 class FakeSkills:
-    def __init__(self):
+    def __init__(self, desc="ein Paketbote mit Paket"):
         self.pushed = []
+        self.desc = desc
+
+    async def describe_camera(self, eid, question, prompt_is_full=False):
+        if isinstance(self.desc, Exception):
+            raise self.desc
+        return self.desc
 
     async def notify(self, person, text, title="Jarvis"):
         self.pushed.append((person, text))
@@ -201,7 +210,7 @@ class FakeSkills:
 
 class FakePeople:
     def persons(self):
-        return {"maier": {}}
+        return {"maier": {}, "alex": {}}
 
     def name(self, p):
         return "Thomas"
@@ -291,4 +300,37 @@ def test_butler_frost(tmp_path):
         await b._frost_check()
         await b._frost_check()
         assert len(b.skills.pushed) == 1 and "-4.3 Grad" in b.skills.pushed[0][1]
+    asyncio.run(run())
+
+
+def test_butler_push_only_to_thomas(tmp_path):
+    async def run():
+        b, ha = make_butler(tmp_path)
+        await b.deliver("frost", "Fenster offen", via="push")
+        assert b.skills.pushed == [("maier", "Fenster offen")]
+    asyncio.run(run())
+
+
+def test_butler_doorbell_describes_immediately(tmp_path):
+    async def run():
+        b, ha = make_butler(tmp_path, hour=23)  # auch in der Ruhezeit laut
+        fire(b, ha, "binary_sensor.eingang_besucher", "off")
+        fire(b, ha, "binary_sensor.eingang_besucher", "on")
+        await asyncio.sleep(0.01)
+        assert b.speakers.said == ["An der Tür: ein Paketbote mit Paket."]
+        assert b.speakers.where == [("media_player.kuche", 60)]
+        assert not b.skills.pushed
+    asyncio.run(run())
+
+
+def test_butler_doorbell_fallback_without_camera(tmp_path):
+    async def run():
+        b, ha = make_butler(tmp_path)
+        b.skills.desc = RuntimeError("Gemini weg")
+        await b._doorbell()
+        b.cooldown.clear()
+        b.skills.desc = "Niemand zu sehen."
+        await b._doorbell()
+        assert b.speakers.said == ["Es klingelt an der Haustür.",
+                                   "Es hat geklingelt, vor der Tür ist aber niemand zu sehen."]
     asyncio.run(run())

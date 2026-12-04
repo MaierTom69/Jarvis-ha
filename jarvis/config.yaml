@@ -50,6 +50,10 @@ options:
   quiet_hours: "22:00-07:00"
   butler_max_per_hour: 6
   butler_speaker: ""
+  butler_push_persons:
+    - maier
+  butler_doorbell_speaker: media_player.kuche
+  butler_doorbell_volume: 60
   butler_windows: []
   outdoor_temp_entity: ""
   family_calendar: calendar.family
@@ -91,6 +95,10 @@ schema:
   quiet_hours: str?
   butler_max_per_hour: int(1,60)?
   butler_speaker: str?
+  butler_push_persons:
+    - str
+  butler_doorbell_speaker: str?
+  butler_doorbell_volume: int(0,100)?
   butler_windows:
     - str
   outdoor_temp_entity: str?

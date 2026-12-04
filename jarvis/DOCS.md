@@ -33,6 +33,8 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | `quiet_hours` | Ruhezeit des Butlers, z. B. `22:00-07:00`. Dann nur Push, Warnungen bleiben laut. Leer = keine Ruhezeit. |
 | `butler_max_per_hour` | Höchstens so viele Butler-Meldungen pro Stunde (Warnungen zählen nicht mit). Standard 6. |
 | `butler_speaker` | Lautsprecher für Butler-Durchsagen, leer = `default_speaker`. |
+| `butler_push_persons` | Wer Butler-Pushs bekommt, Standard nur `maier` (Thomas). |
+| `butler_doorbell_speaker` / `butler_doorbell_volume` | Lautsprecher und Lautstärke (%) für die Klingel-Durchsage, Standard Küche mit 60 %. |
 | `butler_windows` | Fenster- und Türkontakte für Frost und Ungewöhnliches. Leer = alle Kontakte mit Geräteklasse Fenster oder „Fenster“ im Namen. |
 | `outdoor_temp_entity` | Außentemperatur für die Frost-Regel, leer = Wetterstation GW2000A. |
 | `family_calendar` | Kalender für „Trag … ein“, Standard `calendar.family`. |
@@ -104,7 +106,7 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 
 Jarvis meldet sich selbst. Die Regeln lassen sich im HUD (Karte „Butler“) oder per Sprache („Schalte die Begrüßung aus“) an- und abschalten:
 
-- **Klingel:** beschreibt nach dem Klingeln das Kamerabild („An der Tür: ein Paketbote mit Paket“). Die vorhandene Automation „Türklingel Eingang“ sagt weiterhin „Es klingelt“ in der Küche.
+- **Klingel:** sagt beim Klingeln sofort, wer vor der Tür steht („An der Tür: ein Paketbote mit Paket“), auf `butler_doorbell_speaker` (Standard Küche) mit `butler_doorbell_volume` (Standard 60 %), auch in der Ruhezeit. Nur wenn das Kamerabild nicht auswertbar ist (Kontingent, Fehler), kommt „Es klingelt an der Haustür“. Die Ansage in der Automation „Türklingel Eingang“ entfällt dafür.
 - **Begrüßung:** erkennt die Gesichtserkennung am Eingang eine Person, die vorher weg war, sagt Jarvis „Willkommen zu Hause“. Nicht in der Ruhezeit.
 - **NINA-Warnungen:** Durchsage und Push, auch nachts.
 - **Frost:** Push, wenn ein Fenster oder eine Tür 15 Minuten offen ist und es draußen unter 2 Grad hat.
