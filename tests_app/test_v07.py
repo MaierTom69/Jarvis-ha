@@ -354,3 +354,47 @@ def test_web_block(tmp_path):
     assert not q.web_blocked()
     q.block_web()
     assert q.web_blocked() and not q.exhausted()
+
+
+# ---------- 0.7.2: Wunschliste spiegeln und vorlesen ----------
+def test_wishes_export_mirrors_every_change(tmp_path):
+    import json
+    from learning import Wishes
+    out = tmp_path / "share" / "jarvis" / "wuensche.json"
+    w = Wishes(tmp_path / "w.json", out)
+    assert json.loads(out.read_text()) == []          # beim Start angelegt
+    a = w.add("maier", "Pizza bestellen", "Lieferdienst")
+    w.add("alex", "Rasenmäher starten")
+    w.add("alex", "pizza bestellen")
+    data = json.loads(out.read_text())
+    assert [d["text"] for d in data] == ["Pizza bestellen", "Rasenmäher starten"] and data[0]["count"] == 2
+    w.set_done(a["id"])
+    assert json.loads(out.read_text())[0]["done"] is True
+    assert [x["text"] for x in w.open_items()] == ["Rasenmäher starten"]
+
+
+def test_wishes_export_failure_does_not_break(tmp_path):
+    from learning import Wishes
+    blocker = tmp_path / "datei"
+    blocker.write_text("x")
+    w = Wishes(tmp_path / "w.json", blocker / "sub" / "wuensche.json")   # Ordner nicht anlegbar
+    w.add("maier", "Garage öffnen")
+    assert Wishes(tmp_path / "w.json").items[0]["text"] == "Garage öffnen"
+
+
+def test_list_wishes_tool(tmp_path):
+    from learning import Wishes
+    from skills import Skills
+
+    class L:
+        wishes = Wishes(tmp_path / "w.json")
+    L.wishes.add("maier", "Garage öffnen", "Shelly am Tor")
+    L.wishes.add("alex", "Garage öffnen")
+    L.wishes.add("alex", "Staubsauger starten")
+    s = Skills.__new__(Skills)
+    s.learner = L
+    res = asyncio.run(s.t_list_wishes({}, {}, "maier"))
+    assert res["offen"] == 2 and res["wuensche"][0] == {"wunsch": "Garage öffnen", "idee": "Shelly am Tor",
+                                                         "von": "maier", "anzahl": 2}
+    L.wishes.items.clear()
+    assert asyncio.run(s.t_list_wishes({}, {}, "maier"))["wuensche"] == []

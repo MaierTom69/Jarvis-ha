@@ -118,7 +118,36 @@ class Transcript(JsonStore):
 
 
 class Wishes(JsonStore):
-    """„Was Jarvis noch nicht kann“: Anfragen ohne passendes Werkzeug, als Grundlage für neue Etappen."""
+    """„Was Jarvis noch nicht kann“: Anfragen ohne passendes Werkzeug, als Grundlage für neue Etappen.
+
+    Optional wird die Liste nach jeder Änderung zusätzlich als Kopie abgelegt (z. B. /share/jarvis/wuensche.json),
+    damit sie außerhalb der App lesbar ist. Fehler beim Spiegeln stören Jarvis nicht."""
+
+    EXPORT_KEYS = ("id", "text", "idea", "person", "count", "t", "done")
+
+    def __init__(self, path: Path, export_path: Path | None = None):
+        super().__init__(path)
+        self.export_path = export_path
+        self.export()
+
+    def save(self):
+        super().save()
+        self.export()
+
+    def export(self):
+        if not self.export_path:
+            return
+        try:
+            self.export_path.parent.mkdir(parents=True, exist_ok=True)
+            data = [{k: w.get(k) for k in self.EXPORT_KEYS} for w in self.items]
+            tmp = self.export_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self.export_path)
+        except OSError as err:
+            log.warning("Wunschliste nicht nach %s gespiegelt: %s", self.export_path, err)
+
+    def open_items(self) -> list[dict]:
+        return sorted((w for w in self.items if not w.get("done")), key=lambda w: (-w.get("count", 1), -w.get("t", 0)))
 
     def add(self, person: str | None, text: str, idea: str = "") -> dict:
         text = " ".join(str(text).split())[:200]
@@ -166,11 +195,11 @@ LEARN_PROMPT = (
 
 
 class Learner:
-    def __init__(self, data_dir: Path, memory, people, brain):
+    def __init__(self, data_dir: Path, memory, people, brain, wishes_export: str | None = None):
         self.aliases = Aliases(data_dir / "aliases.json")
         self.usage = Usage(data_dir / "usage.json")
         self.transcript = Transcript(data_dir / "transcript.json")
-        self.wishes = Wishes(data_dir / "wishes.json")
+        self.wishes = Wishes(data_dir / "wishes.json", Path(wishes_export) if wishes_export else None)
         self.memory = memory
         self.people = people
         self.brain = brain

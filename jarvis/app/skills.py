@@ -301,6 +301,8 @@ DECLARATIONS = [
     ("learn_alias", "Merkt sich einen eigenen Begriff des Nutzers für ein Gerät, z. B. nach einer Korrektur "
                     "('Nein, ich meinte die Stehlampe'). Gilt nur für diese Person.",
      _obj({"term": {"type": "STRING"}, "entity_id": {"type": "STRING"}}, ["term", "entity_id"])),
+    ("list_wishes", "Liest die Wunschliste 'Was Jarvis noch nicht kann' vor: offene Anfragen ohne passendes "
+                    "Werkzeug, die häufigsten zuerst (nur lesend).", None),
     ("note_wish", "Notiert eine Anfrage, die Jarvis (noch) nicht erfüllen kann, auf der Wunschliste. Immer "
                   "aufrufen, wenn kein Werkzeug passt, und dem Nutzer trotzdem einen Lösungsweg nennen.",
      _obj({"request": {"type": "STRING"}, "idea": {"type": "STRING", "description": "Wie es gehen könnte"}},
@@ -629,6 +631,14 @@ class Skills:
         a = self.learner.aliases.learn(person or "haushalt", args.get("term", ""), eid)
         result.setdefault("learned", []).append(f"„{a['term']}“ = {self.ha.name(eid)}")
         return {"status": "ok", "begriff": a["term"], "geraet": self.ha.name(eid)}
+
+    async def t_list_wishes(self, args, result, person):
+        items = self.learner.wishes.open_items()
+        if not items:
+            return {"wuensche": [], "hinweis": "Die Wunschliste ist leer."}
+        return {"wuensche": [{"wunsch": w["text"], "idee": w.get("idea", ""), "von": w.get("person"),
+                              "anzahl": w.get("count", 1)} for w in items[:20]],
+                "offen": len(items)}
 
     async def t_note_wish(self, args, result, person):
         w = self.learner.wishes.add(person, args.get("request", ""), args.get("idea", ""))

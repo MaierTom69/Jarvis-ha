@@ -94,6 +94,9 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
     an Gemini.
   - Gelernte Einträge sind im HUD markiert. Ein Filter verwirft alles, was nach Passwort, PIN oder Code aussieht.
 - **Wunschliste** (`wishes.json`): Anfragen, für die Jarvis kein Werkzeug hat. Im HUD abhaken oder verwerfen.
+  - Ab 0.7.2 liegt nach jeder Änderung eine Kopie unter `/share/jarvis/wuensche.json` (Option `wishes_export`,
+    leer = aus). Dafür ist `share` jetzt beschreibbar; Jarvis schreibt dort nur in `jarvis/`.
+  - „Was steht auf deiner Wunschliste?“ liest die offenen Wünsche vor (Werkzeug `list_wishes`).
 - **Datenschutz:**
   - Kamerabilder (nur auf Nachfrage), Kalendertermine, To-do-Einträge und die Gespräche für den Lernlauf gehen
     an Google Gemini.

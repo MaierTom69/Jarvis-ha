@@ -120,7 +120,8 @@ class App:
         # Etappe 5: Personen, Lernen, Zeitplan und neue Werkzeuge
         self.people = People(self.ha, self.opts)
         self.brain.people = self.people
-        self.learner = Learner(bootstrap.DATA_DIR, self.memory, self.people, self.brain)
+        self.learner = Learner(bootstrap.DATA_DIR, self.memory, self.people, self.brain,
+                               wishes_export=(self.opts.get("wishes_export", "/share/jarvis/wuensche.json") or "").strip() or None)
         self.brain.learner = self.learner
         self.scheduler = Scheduler(self.ha, bootstrap.DATA_DIR, self._fire, {
             "briefing": ((self.opts.get("briefing_time") or "").strip() or None, self._briefing),
@@ -450,6 +451,9 @@ class App:
     async def learning_run(self, request):
         return web.json_response(await self.learner.run())
 
+    async def wish_list(self, request):
+        return web.json_response({"wishes": self.learner.wishes.open_items()})
+
     async def wish_done(self, request):
         ok = self.learner.wishes.set_done(request.match_info["wid"])
         self._schedule_push(0)
@@ -533,6 +537,7 @@ def main():
         web.delete("/api/reminders/{rid}", a.reminder_delete),
         web.post("/api/learning/run", a.learning_run),
         web.post("/api/butler/{rid}", a.butler_rule),
+        web.get("/api/wishes", a.wish_list),
         web.post("/api/wishes/{wid}/done", a.wish_done),
         web.delete("/api/wishes/{wid}", a.wish_delete),
         web.post("/api/advisor/{fid}/apply", a.advisor_apply),
