@@ -142,3 +142,5 @@ form.ask input:focus{outline:2px solid var(--cy2)}
 .mem li.learned{border-left:2px solid #5fe1ff;padding-left:8px}
 #rem button,#wishes button{position:absolute;top:6px;right:6px;background:none;border:0;color:var(--dim);cursor:pointer;font-size:16px;line-height:1;padding:4px 6px}
 #rem li,#wishes li{position:relative}
+.chip.warn{color:#ffb547;border-color:rgba(255,181,71,.6)}
+.chip.bad{color:#ff6b6b;border-color:rgba(255,107,107,.6)}

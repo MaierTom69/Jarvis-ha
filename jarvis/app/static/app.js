@@ -68,7 +68,12 @@
     dash = d;
     setHA(d.status.ha);
     $('aname').textContent = d.status.name || 'Jarvis';
-    $('gemchip').innerHTML = d.status.gemini ? `Gemini <b>${esc(d.status.model)}</b>` : 'Gemini <b>kein Schlüssel</b>';
+    const q = d.status.quota;
+    $('gemchip').innerHTML = !d.status.gemini ? 'Gemini <b>kein Schlüssel</b>'
+      : q && q.exhausted ? 'Gemini <b>erschöpft · lokal</b>'
+      : `Gemini <b>${esc(d.status.model)}</b>${q ? ` · ${q.calls}/${q.limit}` : ''}`;
+    $('gemchip').className = 'chip' + (q && q.exhausted ? ' bad' : q && q.warn ? ' warn' : '');
+    $('gemchip').title = q ? `Gemini-Aufrufe heute (Tag nach Pazifikzeit): ${q.calls} von ${q.limit}. Lokal beantwortet: ${q.local}. Web-Suchen: ${q.web}.` : '';
     if (d.weather) { $('weather').hidden = false; $('weather').innerHTML = `Außen <b>${num(d.weather.temperature)} ${esc(d.weather.unit)}</b> · ${esc(d.weather.condition)}`; }
     else $('weather').hidden = true;
 

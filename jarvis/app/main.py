@@ -17,6 +17,7 @@ from ha import HAClient
 from advisor import Advisor
 from learning import Learner
 from people import People
+from quota import Quota
 from reminders import Scheduler
 from skills import Skills
 from speakers import Speakers, log_wake_words
@@ -46,6 +47,7 @@ STATIC = Path(__file__).parent / "static"
 INGRESS_IP = "172.30.32.2"
 MAX_AUDIO_BYTES = 16000 * 2 * 20  # 20 Sekunden
 TOKEN = bootstrap.load_token()
+LOCAL_AGENT = "conversation.home_assistant"
 
 
 def load_options() -> dict:
@@ -102,6 +104,9 @@ class App:
         self.widgets = Widgets(bootstrap.DATA_DIR / "widgets.json")
         self.brain = Brain(self.ha, self.approvals, self.opts, self.memory, self.widgets,
                            on_change=lambda: self._schedule_push(0.3))
+        self.quota = Quota(bootstrap.DATA_DIR / "quota.json", self.opts.get("gemini_daily_limit") or 250,
+                           bool(self.opts.get("simulate_quota")))
+        self.brain.quota = self.quota
         self.dash = Dashboard(self.ha, self.opts, self.widgets)
         self.advisor = Advisor(self.ha, self.brain, bootstrap.DATA_DIR / "advisor.json",
                                on_change=lambda: self._schedule_push(0.3))
@@ -123,6 +128,7 @@ class App:
         self.skills = Skills(self.ha, self.brain, self.opts, self.people, self.speakers, self.scheduler, self.learner)
         self.brain.skills = self.skills
         self.ha.on_change(self._on_change)
+        self.ha.on_reload = lambda: self._schedule_push(0)
         self.integration = "disabled"
         if self.opts.get("install_integration", True):
             self.integration = bootstrap.install_integration()
@@ -156,7 +162,7 @@ class App:
 
     async def _push(self, delay: float):
         await asyncio.sleep(delay)
-        base = await self.dash.snapshot(self.brain)
+        base = await self.snapshot()
         cache: dict = {}
         for ws, person in list(self.clients.items()):
             if person not in cache:
@@ -166,6 +172,11 @@ class App:
                 await ws.send_str(cache[person])
             except (ConnectionError, RuntimeError):
                 self.clients.pop(ws, None)
+
+    async def snapshot(self) -> dict:
+        snap = await self.dash.snapshot(self.brain)
+        snap["status"]["quota"] = self.quota.status()
+        return snap
 
     # ---------- Personen ----------
     def hud_person(self, request) -> str | None:
@@ -223,7 +234,7 @@ class App:
         return web.FileResponse(STATIC / "index.html")
 
     async def get_dashboard(self, request):
-        return web.json_response({**await self.dash.snapshot(self.brain), **self.personal(self.hud_person(request))})
+        return web.json_response({**await self.snapshot(), **self.personal(self.hud_person(request))})
 
     async def websocket(self, request):
         ws = web.WebSocketResponse(heartbeat=30)
@@ -231,8 +242,7 @@ class App:
         person = self.hud_person(request)
         self.clients[ws] = person
         try:
-            await ws.send_json({"type": "dashboard", "data": {**await self.dash.snapshot(self.brain),
-                                                              **self.personal(person)}})
+            await ws.send_json({"type": "dashboard", "data": {**await self.snapshot(), **self.personal(person)}})
             async for _ in ws:
                 pass
         finally:
@@ -259,7 +269,8 @@ class App:
         session = "conv:" + str(body.get("conversation_id") or "default")
         source = area or "Sprachgerät"
         await self.broadcast({"type": "activity", "phase": "thinking", "source": source, "text": text})
-        result = await self._ask(text, session=session, area=area, voice=True, person=person)
+        result = await self._ask(text, session=session, area=area, voice=True, person=person,
+                                 device_id=body.get("device_id"))
         await self.broadcast({"type": "activity", "phase": "reply", "source": source, "text": text,
                               "reply": result["reply"], "approvals": result.get("approvals", [])})
         return web.json_response({"reply": result["reply"], "continue_conversation": False})
@@ -274,15 +285,47 @@ class App:
                      time.monotonic() - started)
 
     async def _ask_locked(self, lock, text: str, **kw) -> dict:
+        device_id = kw.pop("device_id", None)
         async with lock:
-            try:
-                result = await self.brain.chat(text, **kw)
-            except Exception as err:  # noqa: BLE001
-                log.exception("Gemini-Fehler")
-                result = {"reply": self._error_text(err), "approvals": [], "actions": [], "error": True}
+            if self.brain.ready and self.quota.exhausted():
+                result = await self._local(text, "Das Gemini-Kontingent ist gerade erschöpft.", device_id)
+            else:
+                try:
+                    result = await self.brain.chat(text, **kw)
+                except Exception as err:  # noqa: BLE001
+                    log.warning("Gemini-Fehler: %s", err)
+                    reason = self._error_text(err)
+                    if getattr(err, "jarvis_actions", 0):
+                        # Ein Teil ist schon ausgeführt: nicht noch einmal lokal versuchen
+                        result = {"reply": reason, "approvals": [], "actions": [], "error": True}
+                    else:
+                        result = await self._local(text, reason, device_id)
         if result.get("actions"):
             self._schedule_push(0.8)
+        if result.get("local"):
+            self._schedule_push(0)
         return result
+
+    async def _local(self, text: str, reason: str, device_id: str | None = None) -> dict:
+        """Ausfallsicherheit: Ohne Gemini antwortet der eingebaute Agent von Home Assistant (Grundbefehle)."""
+        payload = {"type": "conversation/process", "text": text, "language": "de", "agent_id": LOCAL_AGENT}
+        if device_id:
+            payload["device_id"] = device_id
+        self.quota.count("local")
+        try:
+            res = await self.ha.command(payload, timeout=15)
+            resp = (res or {}).get("response") or {}
+            speech = (((resp.get("speech") or {}).get("plain") or {}).get("speech") or "").strip()
+            kind = resp.get("response_type")
+        except Exception as err:  # noqa: BLE001
+            log.warning("Lokaler Agent nicht erreichbar: %s", err)
+            speech, kind = "", "error"
+        if kind in ("action_done", "query_answer") and speech:
+            log.info("Lokal beantwortet (ohne Gemini): %s", text[:60])
+            return {"reply": speech, "approvals": [], "actions": [{"service": "lokal"}] if kind == "action_done"
+                    else [], "local": True}
+        return {"reply": f"{reason} Bis dahin verstehe ich nur Grundbefehle, zum Beispiel „Licht im Wohnzimmer an“.",
+                "approvals": [], "actions": [], "error": True, "local": True}
 
     def _error_text(self, err: Exception) -> str:
         msg = str(err)

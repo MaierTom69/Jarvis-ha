@@ -44,6 +44,7 @@ options:
   briefing_speaker: ""
   briefing_entities: []
   learning_time: "03:30"
+  gemini_daily_limit: 250
 schema:
   gemini_api_key: password
   gemini_model: str
@@ -75,3 +76,5 @@ schema:
   briefing_entities:
     - str
   learning_time: match(^(\d{1,2}:\d{2})?$)?
+  gemini_daily_limit: int(1,100000)?
+  simulate_quota: bool?
