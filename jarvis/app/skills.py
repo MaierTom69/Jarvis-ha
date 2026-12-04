@@ -715,6 +715,10 @@ class Skills:
         if not q:
             return fail("Frage fehlt", "Die Frage nennen.")
         quota = getattr(self.brain, "quota", None)
+        if quota is not None and quota.web_blocked():
+            return fail("Die Web-Suche steht heute nicht zur Verfügung",
+                        "Google lässt die Suche im kostenlosen Gemini-Tarif gerade nicht zu.",
+                        "note_wish aufrufen und dem Nutzer einen anderen Weg nennen (z. B. selbst nachsehen).")
         if quota is not None and quota.used_today("web") >= self.web_limit:
             return fail(f"Das Tageslimit von {self.web_limit} Web-Suchen ist erreicht",
                         "Morgen wieder fragen oder die Option web_search_per_day erhöhen.")
@@ -725,7 +729,17 @@ class Skills:
             tools=[types.Tool(google_search=types.GoogleSearch())], temperature=0.2,
             system_instruction="Beantworte die Frage knapp auf Deutsch mit aktuellen Fakten aus der Websuche. "
                                "Standort des Haushalts: Neuötting, Landkreis Altötting, Bayern.")
-        resp = await self.brain._generate([types.Content(role="user", parts=[types.Part(text=q)])], cfg)
+        try:
+            resp = await self.brain._generate([types.Content(role="user", parts=[types.Part(text=q)])], cfg,
+                                              mark_exhausted=False)
+        except Exception as err:  # noqa: BLE001
+            if (getattr(err, "code", None) or getattr(err, "status_code", None)) != 429:
+                raise
+            if quota is not None:
+                quota.block_web()
+            log.warning("Web-Suche abgelehnt (429), für heute gesperrt: %s", str(err)[:120])
+            return fail("Die Web-Suche ist im kostenlosen Gemini-Tarif nicht verfügbar oder ausgeschöpft",
+                        "note_wish aufrufen und dem Nutzer einen anderen Weg nennen (z. B. selbst nachsehen).")
         sources = []
         try:
             meta = resp.candidates[0].grounding_metadata

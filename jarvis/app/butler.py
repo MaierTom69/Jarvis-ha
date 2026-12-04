@@ -118,7 +118,8 @@ class Butler:
         self.sent: deque = deque()            # Zeitpunkte der Meldungen (Limit pro Stunde)
         self.recent: deque = deque(maxlen=15)  # für das HUD
         self.cooldown: dict[str, float] = {}
-        self.frost_done: set[str] = set()
+        self.frost_store = JsonStore(data_dir / "butler_frost.json")  # schon gemeldet, überlebt Neustarts
+        self.frost_done: set[str] = {str(e) for e in self.frost_store.items}
         self.baseline: dict[str, tuple[set[int], int]] = {}
         self.baseline_at = 0.0
         self._watched: set[str] = set()
@@ -197,8 +198,9 @@ class Butler:
         elif eid in APPLIANCES and old == "on" and new == "off" and self.rules.enabled("waesche"):
             asyncio.create_task(self.deliver("waesche", APPLIANCES[eid], via="speaker"))
         elif eid in self._windows:
-            if new == "off":
+            if new == "off" and eid in self.frost_done:
                 self.frost_done.discard(eid)
+                self._save_frost()
             elif new == "on" and self.rules.enabled("ungewoehnlich"):
                 self._unusual(eid)
 
@@ -331,8 +333,13 @@ class Butler:
             minutes = (now - opened).total_seconds() / 60
             if minutes >= FROST_OPEN_MIN:
                 self.frost_done.add(eid)
+                self._save_frost()
                 await self.deliver("frost", f"{self.ha.name(eid)} ist seit {int(minutes)} Minuten offen, draußen "
                                             f"hat es {temp:.1f} Grad.", via="push")
+
+    def _save_frost(self):
+        self.frost_store.items = sorted(self.frost_done)
+        self.frost_store.save()
 
     async def _learn_baseline(self):
         self.baseline_at = time.time()
