@@ -269,7 +269,7 @@ class Brain:
             self.learner.transcript.add(person, text, result["reply"])
         return result
 
-    async def _generate(self, contents, config):
+    async def _generate(self, contents, config, mark_exhausted: bool = True):
         """Ruft Gemini auf; bei Überlastung (503) oder Ratenlimit (429) mit Pause erneut, dann Ausweichmodell."""
         models = [self.model] + ([self.fallback_model] if self.fallback_model and self.fallback_model != self.model else [])
         last = None
@@ -295,7 +295,8 @@ class Brain:
                         break  # Kontingent erschöpft oder zu langsam: gleich Ausweichmodell
                     if attempt == 0:
                         await asyncio.sleep(1)
-        if self.quota is not None and (getattr(last, "code", None) or getattr(last, "status_code", None)) == 429:
+        if mark_exhausted and self.quota is not None and (
+                getattr(last, "code", None) or getattr(last, "status_code", None)) == 429:
             self.quota.mark_exhausted()
             log.warning("Gemini-Kontingent erschöpft, Jarvis antwortet vorerst lokal")
         raise last

@@ -71,6 +71,16 @@ class Quota:
         self._roll(now)
         return now - float(self.data.get("exhausted_at") or 0) < COOLDOWN
 
+    def block_web(self, now: float | None = None):
+        """Web-Suche für den Rest des Tages sperren (z. B. nicht im kostenlosen Tarif)."""
+        self._roll(now)
+        self.data["web_blocked"] = True
+        self._save()
+
+    def web_blocked(self, now: float | None = None) -> bool:
+        self._roll(now)
+        return bool(self.data.get("web_blocked"))
+
     def used_today(self, kind: str, now: float | None = None) -> int:
         self._roll(now)
         return int(self.data.get(kind, 0))

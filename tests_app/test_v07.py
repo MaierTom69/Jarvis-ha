@@ -334,3 +334,23 @@ def test_butler_doorbell_fallback_without_camera(tmp_path):
         assert b.speakers.said == ["Es klingelt an der Haustür.",
                                    "Es hat geklingelt, vor der Tür ist aber niemand zu sehen."]
     asyncio.run(run())
+
+
+def test_frost_not_repeated_after_restart(tmp_path):
+    async def run():
+        b, ha = make_butler(tmp_path)
+        ha.states["sensor.gw2000a_outdoor_temperature"] = {"state": "-4"}
+        ha.states["binary_sensor.fenster_bad"] = {"state": "on", "attributes": {"device_class": "window"},
+                                                  "last_changed": (ha.now() - timedelta(minutes=30)).isoformat()}
+        await b._frost_check()
+        b2 = Butler(ha, {}, tmp_path, FakeSpeakers(), FakeSkills(), FakePeople(), None)
+        await b2._frost_check()
+        assert len(b.skills.pushed) == 1 and not b2.skills.pushed
+    asyncio.run(run())
+
+
+def test_web_block(tmp_path):
+    q = Quota(tmp_path / "q.json")
+    assert not q.web_blocked()
+    q.block_web()
+    assert q.web_blocked() and not q.exhausted()
