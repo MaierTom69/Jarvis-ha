@@ -54,6 +54,12 @@ gebaut für den Raspberry Pi 5.
     prüfen oder ein Skript anlegen.
   - Anfragen ohne passendes Werkzeug landen auf der Wunschliste „Was Jarvis noch nicht kann“ im HUD.
 
+- **Neu (0.7):** **Proaktiver Butler** (Klingel mit Kamerabeschreibung, Begrüßung an der Tür, NINA, Frost bei
+  offenem Fenster, ungewöhnliche Öffnungszeiten) mit Ruhezeiten und Limit, im HUD schaltbar.
+- **Neu (0.7):** Termine in den Familienkalender eintragen, Energie-Berater („Wann soll ich waschen?“), Web-Suche
+  über Google, Fragen an die Vertragsliste, GMX-Statistik.
+- **Neu (0.7):** Freigaben werden live nachgeladen. Gemini-Zähler im HUD; ohne Gemini antwortet der lokale Agent.
+
 ## Installation auf dem Raspberry Pi (lokales Add-on)
 
 1. In Home Assistant das Add-on **Samba share** oder **Advanced SSH & Web Terminal** installieren.

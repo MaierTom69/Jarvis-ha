@@ -12,6 +12,7 @@ from aiohttp import web
 
 import bootstrap
 from brain import CONTROL_DOMAINS, Approvals, Brain
+from butler import Butler
 from dashboard import Dashboard
 from ha import HAClient
 from advisor import Advisor
@@ -127,7 +128,11 @@ class App:
         })
         self.skills = Skills(self.ha, self.brain, self.opts, self.people, self.speakers, self.scheduler, self.learner)
         self.brain.skills = self.skills
+        self.butler = Butler(self.ha, self.opts, bootstrap.DATA_DIR, self.speakers, self.skills, self.people,
+                             self.quota, on_change=lambda: self._schedule_push(0.3))
+        self.skills.butler = self.butler
         self.ha.on_change(self._on_change)
+        self.ha.on_change(self.butler.on_state)
         self.ha.on_reload = lambda: self._schedule_push(0)
         self.integration = "disabled"
         if self.opts.get("install_integration", True):
@@ -135,6 +140,7 @@ class App:
         self.tasks = [asyncio.create_task(self.ha.run()), asyncio.create_task(self._system_loop()),
                       asyncio.create_task(self.advisor.schedule_loop()),
                       asyncio.create_task(self.scheduler.loop()),
+                      asyncio.create_task(self.butler.loop()),
                       asyncio.create_task(log_wake_words(self.ha)),
                       asyncio.create_task(bootstrap.ensure_sidebar(self.session, bool(self.opts.get("show_in_sidebar", True)))),
                       asyncio.create_task(bootstrap.announce(self.session, TOKEN, int(os.environ.get("PORT", "8099"))))]
@@ -176,6 +182,7 @@ class App:
     async def snapshot(self) -> dict:
         snap = await self.dash.snapshot(self.brain)
         snap["status"]["quota"] = self.quota.status()
+        snap["butler"] = self.butler.describe()
         return snap
 
     # ---------- Personen ----------
@@ -435,6 +442,11 @@ class App:
         self._schedule_push(0)
         return web.json_response({"ok": bool(hit)})
 
+    async def butler_rule(self, request):
+        body = await request.json()
+        ok = self.butler.set_rule(request.match_info["rid"], bool(body.get("enabled")))
+        return web.json_response({"ok": ok})
+
     async def learning_run(self, request):
         return web.json_response(await self.learner.run())
 
@@ -520,6 +532,7 @@ def main():
         web.post("/api/advisor/run", a.advisor_run),
         web.delete("/api/reminders/{rid}", a.reminder_delete),
         web.post("/api/learning/run", a.learning_run),
+        web.post("/api/butler/{rid}", a.butler_rule),
         web.post("/api/wishes/{wid}/done", a.wish_done),
         web.delete("/api/wishes/{wid}", a.wish_delete),
         web.post("/api/advisor/{fid}/apply", a.advisor_apply),

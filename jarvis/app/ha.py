@@ -232,15 +232,15 @@ class HAClient:
             return await resp.read(), resp.headers.get("Content-Type", "audio/mpeg")
 
     async def call_service(self, domain: str, service: str, entity_id: str | None = None, data: dict | None = None,
-                           return_response: bool = False):
+                           return_response: bool = False, timeout: float = 20):
         payload = {"type": "call_service", "domain": domain, "service": service, "service_data": data or {}}
         if entity_id:
             payload["target"] = {"entity_id": entity_id}
         if return_response:
             payload["return_response"] = True
-            res = await self.command(payload)
+            res = await self.command(payload, timeout)
             return (res or {}).get("response") or {}
-        return await self.command(payload)
+        return await self.command(payload, timeout)
 
     async def services(self) -> dict:
         """Alle Dienste (zwischengespeichert für 10 Minuten)."""
