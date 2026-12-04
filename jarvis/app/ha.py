@@ -7,6 +7,11 @@ import aiohttp
 
 log = logging.getLogger("jarvis.ha")
 
+# Änderungen an Registry und Freigaben: Jarvis lädt dann Räume, Zuordnungen und Freigaben neu
+REGISTRY_EVENTS = ("entity_registry_updated", "device_registry_updated", "area_registry_updated")
+RELOAD_DELAY = 3          # Sekunden sammeln, bevor neu geladen wird
+EXPOSED_REFRESH = 600     # Freigaben ohne Registry-Eintrag lösen kein Ereignis aus: alle 10 min prüfen
+
 
 class HAClient:
     def __init__(self, base_url: str, token: str, session: aiohttp.ClientSession):
@@ -22,6 +27,7 @@ class HAClient:
         self.entity_area: dict[str, str] = {}
         self.entity_platform: dict[str, str] = {}
         self.exposed: set[str] | None = None
+        self._exposed_loaded = False
         self.time_zone: str | None = None
         self.connected = asyncio.Event()
         self._listeners: list = []
@@ -29,6 +35,8 @@ class HAClient:
         self._id = 0
         self._pending: dict[int, asyncio.Future] = {}
         self._event_queues: dict[int, asyncio.Queue] = {}
+        self._reload_task: asyncio.Task | None = None
+        self.on_reload = None  # optionaler Rückruf nach dem Nachladen
 
     # ---------- Lebenszyklus ----------
     async def run(self):
@@ -60,10 +68,16 @@ class HAClient:
             try:
                 await self._load_all()
                 await self.command({"type": "subscribe_events", "event_type": "state_changed"})
+                for ev in REGISTRY_EVENTS:
+                    await self.command({"type": "subscribe_events", "event_type": ev})
+                refresher = asyncio.create_task(self._refresh_loop())
                 self.connected.set()
                 log.info("Mit Home Assistant verbunden (%d Entitäten)", len(self.states))
                 self._notify("*")
-                await reader
+                try:
+                    await reader
+                finally:
+                    refresher.cancel()
             finally:
                 reader.cancel()
                 self._ws = None
@@ -100,6 +114,33 @@ class HAClient:
                 else:
                     self.states[eid] = new
                 self._notify(eid)
+            elif ev.get("event_type") in REGISTRY_EVENTS:
+                self.schedule_reload()
+
+    def schedule_reload(self, delay: float = RELOAD_DELAY):
+        """Sammelt Registry-Ereignisse kurz und lädt dann einmal neu."""
+        if self._reload_task is None or self._reload_task.done():
+            self._reload_task = asyncio.create_task(self._reload(delay))
+
+    async def _reload(self, delay: float):
+        await asyncio.sleep(delay)
+        try:
+            before = set(self.exposed or ())
+            await self._load_registries()
+            after = set(self.exposed or ())
+            if before != after:
+                log.info("Freigaben neu geladen: %d freigegeben (+%d, -%d)", len(after),
+                         len(after - before), len(before - after))
+            self._notify("*")
+            if self.on_reload:
+                self.on_reload()
+        except Exception as err:  # noqa: BLE001
+            log.warning("Registry nicht neu ladbar: %s", err)
+
+    async def _refresh_loop(self):
+        while True:
+            await asyncio.sleep(EXPOSED_REFRESH)
+            self.schedule_reload(0)
 
     def _fail_pending(self):
         for fut in self._pending.values():
@@ -117,6 +158,9 @@ class HAClient:
             pass
         states = await self.command({"type": "get_states"})
         self.states = {s["entity_id"]: s for s in states}
+        await self._load_registries()
+
+    async def _load_registries(self):
         areas = await self.command({"type": "config/area_registry/list"})
         self.areas = {a["area_id"]: a["name"] for a in areas}
         devices = await self.command({"type": "config/device_registry/list"})
@@ -134,8 +178,13 @@ class HAClient:
             exposed = res.get("exposed_entities", {})
             self.exposed = {eid for eid, v in exposed.items() if v.get("conversation")}
         except Exception as err:  # noqa: BLE001
+            if self._exposed_loaded:
+                log.warning("Freigaben nicht neu ladbar (%s), behalte die bisherigen", err)
+                return
             log.info("Freigegebene Entitäten nicht lesbar (%s), nutze alle", err)
             self.exposed = None
+            return
+        self._exposed_loaded = True
 
     # ---------- Befehle ----------
     async def command(self, payload: dict, timeout: float = 20):
@@ -183,15 +232,15 @@ class HAClient:
             return await resp.read(), resp.headers.get("Content-Type", "audio/mpeg")
 
     async def call_service(self, domain: str, service: str, entity_id: str | None = None, data: dict | None = None,
-                           return_response: bool = False):
+                           return_response: bool = False, timeout: float = 20):
         payload = {"type": "call_service", "domain": domain, "service": service, "service_data": data or {}}
         if entity_id:
             payload["target"] = {"entity_id": entity_id}
         if return_response:
             payload["return_response"] = True
-            res = await self.command(payload)
+            res = await self.command(payload, timeout)
             return (res or {}).get("response") or {}
-        return await self.command(payload)
+        return await self.command(payload, timeout)
 
     async def services(self) -> dict:
         """Alle Dienste (zwischengespeichert für 10 Minuten)."""

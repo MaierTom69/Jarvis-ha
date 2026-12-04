@@ -156,6 +156,7 @@ class Brain:
         key = (opts.get("gemini_api_key") or "").strip()
         self.client = genai.Client(api_key=key) if key else None
         self.sessions: dict[str, dict] = {}
+        self.quota = None  # quota.Quota, setzt main.py
 
     async def log_models(self):
         """Schreibt die für diesen Schlüssel verfügbaren Gemini-Modelle ins Log (Hilfe bei der Modellwahl)."""
@@ -235,7 +236,11 @@ class Brain:
         )
         reply = ""
         for _ in range(MAX_TOOL_ROUNDS):
-            resp = await self._generate(contents, config)
+            try:
+                resp = await self._generate(contents, config)
+            except Exception as err:
+                err.jarvis_actions = len(result["actions"]) + len(result["approvals"])  # type: ignore[attr-defined]
+                raise
             cand = resp.candidates[0].content if resp.candidates else None
             if cand is None:
                 reply = "Dazu habe ich gerade keine Antwort bekommen."
@@ -273,6 +278,8 @@ class Brain:
                 cfg = config
                 if config is not None and model.startswith("gemini-3"):
                     cfg = config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level="LOW")})
+                if self.quota is not None:
+                    self.quota.count()
                 try:
                     return await asyncio.wait_for(
                         self.client.aio.models.generate_content(model=model, contents=contents, config=cfg),
@@ -288,6 +295,9 @@ class Brain:
                         break  # Kontingent erschöpft oder zu langsam: gleich Ausweichmodell
                     if attempt == 0:
                         await asyncio.sleep(1)
+        if self.quota is not None and (getattr(last, "code", None) or getattr(last, "status_code", None)) == 429:
+            self.quota.mark_exhausted()
+            log.warning("Gemini-Kontingent erschöpft, Jarvis antwortet vorerst lokal")
         raise last
 
     @staticmethod

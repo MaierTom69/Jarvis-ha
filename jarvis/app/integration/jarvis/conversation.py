@@ -18,6 +18,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_TOKEN, CONF_URL, DOMAIN, TIMEOUT
 
+LOCAL_AGENT = "conversation.home_assistant"
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -64,6 +66,19 @@ class JarvisConversationEntity(conversation.ConversationEntity):
             return area.name if area else None
         return None
 
+    async def _local(self, user_input: conversation.ConversationInput) -> conversation.ConversationResult | None:
+        """Ausfallsicherheit: Ist die App weg, versteht der eingebaute Agent wenigstens Grundbefehle."""
+        try:
+            result = await conversation.async_converse(
+                self.hass, user_input.text, None, user_input.context, user_input.language,
+                agent_id=LOCAL_AGENT, device_id=user_input.device_id)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Lokaler Agent fehlgeschlagen: %s", err)
+            return None
+        if result.response.response_type == intent.IntentResponseType.ERROR:
+            return None
+        return result
+
     async def _async_handle_message(self, user_input: conversation.ConversationInput,
                                     chat_log: conversation.ChatLog) -> conversation.ConversationResult:
         payload = {
@@ -85,8 +100,12 @@ class JarvisConversationEntity(conversation.ConversationEntity):
             reply = data.get("reply") or "Erledigt."
             cont = bool(data.get("continue_conversation"))
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("Jarvis-Add-on nicht erreichbar: %s", err)
-            reply, cont = "Ich erreiche das Jarvis-Add-on gerade nicht.", False
+            _LOGGER.warning("Jarvis-Add-on nicht erreichbar, antworte mit dem lokalen Agenten: %s", err)
+            local = await self._local(user_input)
+            if local is not None:
+                return local
+            reply, cont = ("Ich erreiche das Jarvis-Add-on gerade nicht. Grundbefehle wie „Licht an“ "
+                           "gehen trotzdem."), False
 
         chat_log.async_add_assistant_content_without_tools(
             conversation.AssistantContent(agent_id=user_input.agent_id, content=reply))

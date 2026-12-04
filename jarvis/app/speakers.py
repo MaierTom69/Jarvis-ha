@@ -43,7 +43,7 @@ class Speakers:
                 return e
         return None
 
-    async def announce(self, message: str, speaker: str | None = None) -> str:
+    async def announce(self, message: str, speaker: str | None = None, volume: int | None = None) -> str:
         message = " ".join(str(message).split())[:MAX_LEN]
         if not message:
             raise ValueError("Leere Durchsage")
@@ -56,7 +56,7 @@ class Speakers:
             # Direkt über Music Assistant, ohne Vorab-Gong: Ein im Player eingestellter Gong
             # (z. B. für die Einsatzalarmierung) bleibt der Alarmierung vorbehalten.
             try:
-                await self._announce_ma(eid, message, options)
+                await self._announce_ma(eid, message, options, volume)
                 log.info("Durchsage auf %s (Music Assistant): %s", eid, message[:60])
                 return eid
             except Exception as err:  # noqa: BLE001
@@ -68,7 +68,7 @@ class Speakers:
         log.info("Durchsage auf %s: %s", eid, message[:60])
         return eid
 
-    async def _announce_ma(self, eid: str, message: str, options: dict):
+    async def _announce_ma(self, eid: str, message: str, options: dict, volume: int | None = None):
         body = {"engine_id": self.tts_entity, "message": message, "language": self.language, "cache": True}
         if options:
             body["options"] = options
@@ -76,8 +76,10 @@ class Speakers:
         url = (res or {}).get("url")
         if not url:
             raise RuntimeError("keine TTS-Adresse erhalten")
-        await self.ha.call_service("music_assistant", "play_announcement", eid,
-                                   {"url": url, "use_pre_announce": False})
+        data = {"url": url, "use_pre_announce": False}
+        if volume:
+            data["announce_volume"] = max(1, min(int(volume), 100))  # nur für die Durchsage, danach wie vorher
+        await self.ha.call_service("music_assistant", "play_announcement", eid, data)
 
 
 async def log_wake_words(ha):

@@ -68,7 +68,12 @@
     dash = d;
     setHA(d.status.ha);
     $('aname').textContent = d.status.name || 'Jarvis';
-    $('gemchip').innerHTML = d.status.gemini ? `Gemini <b>${esc(d.status.model)}</b>` : 'Gemini <b>kein Schlüssel</b>';
+    const q = d.status.quota;
+    $('gemchip').innerHTML = !d.status.gemini ? 'Gemini <b>kein Schlüssel</b>'
+      : q && q.exhausted ? 'Gemini <b>erschöpft · lokal</b>'
+      : `Gemini <b>${esc(d.status.model)}</b>${q ? ` · ${q.calls}/${q.limit}` : ''}`;
+    $('gemchip').className = 'chip' + (q && q.exhausted ? ' bad' : q && q.warn ? ' warn' : '');
+    $('gemchip').title = q ? `Gemini-Aufrufe heute (Tag nach Pazifikzeit): ${q.calls} von ${q.limit}. Lokal beantwortet: ${q.local}. Web-Suchen: ${q.web}.` : '';
     if (d.weather) { $('weather').hidden = false; $('weather').innerHTML = `Außen <b>${num(d.weather.temperature)} ${esc(d.weather.unit)}</b> · ${esc(d.weather.condition)}`; }
     else $('weather').hidden = true;
 
@@ -94,6 +99,7 @@
     renderAdvisor(d.advisor);
     renderMemory(d.memory || [], d.person);
     renderReminders(d.reminders || []);
+    renderButler(d.butler);
     renderWishes(d.wishes || []);
     renderLearning(d.learning);
 
@@ -217,6 +223,20 @@
   }
   $('memtabs').addEventListener('click', e => {
     const b = e.target.closest('.tab'); if (!b) return; memTab = b.dataset.tab; renderMemory(memItems, memPerson);
+  });
+
+  // ---------- Butler ----------
+  function renderButler(b) {
+    $('butlercard').hidden = !b;
+    if (!b) return;
+    const on = b.rules.filter(r => r.enabled).length;
+    $('butlerinfo').textContent = `${on} von ${b.rules.length} an${b.quiet ? ' · Ruhezeit' : ''}`;
+    $('butlerrules').innerHTML = b.rules.map(r => `<div class="dev"><div><div>${esc(r.name)}</div><div class="s">${esc(r.hint)}</div></div><input type="checkbox" class="sw" data-rule="${esc(r.id)}" ${r.enabled ? 'checked' : ''} aria-label="${esc(r.name)}"></div>`).join('');
+    $('butlerlog').innerHTML = (b.recent || []).slice(0, 5).map(m => `<li>${esc(m.text)}<small>${new Date(m.t * 1000).toLocaleString('de-DE', {weekday: 'short', hour: '2-digit', minute: '2-digit'})} · ${esc(m.via)}</small></li>`).join('');
+  }
+  $('butlerrules').addEventListener('change', async e => {
+    const c = e.target.closest('input[data-rule]'); if (!c) return;
+    try { await post(`api/butler/${encodeURIComponent(c.dataset.rule)}`, {enabled: c.checked}); } catch (err) { c.checked = !c.checked; addMsg('j', 'Speichern fehlgeschlagen.', true); }
   });
 
   // ---------- Timer, Wunschliste, Lernen ----------

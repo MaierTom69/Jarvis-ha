@@ -29,6 +29,18 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 | `briefing_speaker` | Lautsprecher für das Briefing, leer = `default_speaker`. |
 | `briefing_entities` | Optional: Sensoren für das Briefing. Leer = PV-Prognose, Strompreis und Hausverbrauch, sofern vorhanden. |
 | `learning_time` | Uhrzeit des nächtlichen Lernlaufs, Standard `03:30`. Leer = aus (Lernen per Knopf im HUD geht weiter). |
+| `gemini_daily_limit` | Tageskontingent von Gemini (Aufrufe). Das HUD zeigt den Zähler und wird ab 80 % gelb. Der Tag zählt ab Mitternacht Pazifikzeit (9 Uhr bei uns), wie bei Google. Standard 250. |
+| `quiet_hours` | Ruhezeit des Butlers, z. B. `22:00-07:00`. Dann nur Push, Warnungen bleiben laut. Leer = keine Ruhezeit. |
+| `butler_max_per_hour` | Höchstens so viele Butler-Meldungen pro Stunde (Warnungen zählen nicht mit). Standard 6. |
+| `butler_speaker` | Lautsprecher für Butler-Durchsagen, leer = `default_speaker`. |
+| `butler_push_persons` | Wer Butler-Pushs bekommt, Standard nur `maier` (Thomas). |
+| `butler_doorbell_speaker` / `butler_doorbell_volume` | Lautsprecher und Lautstärke (%) für die Klingel-Durchsage, Standard Küche mit 60 %. |
+| `butler_windows` | Fenster- und Türkontakte für Frost und Ungewöhnliches. Leer = alle Kontakte mit Geräteklasse Fenster oder „Fenster“ im Namen. |
+| `outdoor_temp_entity` | Außentemperatur für die Frost-Regel, leer = Wetterstation GW2000A. |
+| `family_calendar` | Kalender für „Trag … ein“, Standard `calendar.family`. |
+| `contracts_file` | Vertragsliste (CSV mit `;`), Standard `/share/vertraege/vertragsliste.csv`. Jarvis liest `share` nur. Vertragsnummern und Namen gibt Jarvis nicht weiter. |
+| `web_search_per_day` | Höchstens so viele Web-Suchen am Tag, Standard 20. |
+| `simulate_quota` | Nur zum Testen: Gemini gilt als erschöpft, es antwortet der lokale Agent. |
 | `show_in_sidebar` | Jarvis-HUD in der Seitenleiste von Home Assistant anzeigen (Standard: an). |
 | `install_integration` | Kopiert die Integration „Jarvis“ nach `custom_components` (danach HA neu starten). |
 
@@ -89,3 +101,18 @@ als Gehirn und liest und steuert dein Zuhause über Home Assistant.
 - **Timer und Erinnerungen** (`reminders.json`):
   - Sie überstehen einen Neustart; höchstens 20 sind gleichzeitig offen.
   - Ohne erreichbaren Lautsprecher kommt die Erinnerung als Push.
+
+## Butler (ab 0.7)
+
+Jarvis meldet sich selbst. Die Regeln lassen sich im HUD (Karte „Butler“) oder per Sprache („Schalte die Begrüßung aus“) an- und abschalten:
+
+- **Klingel:** sagt beim Klingeln sofort, wer vor der Tür steht („An der Tür: ein Paketbote mit Paket“), auf `butler_doorbell_speaker` (Standard Küche) mit `butler_doorbell_volume` (Standard 60 %), auch in der Ruhezeit. Nur wenn das Kamerabild nicht auswertbar ist (Kontingent, Fehler), kommt „Es klingelt an der Haustür“. Die Ansage in der Automation „Türklingel Eingang“ entfällt dafür.
+- **Begrüßung:** erkennt die Gesichtserkennung am Eingang eine Person, die vorher weg war, sagt Jarvis „Willkommen zu Hause“. Nicht in der Ruhezeit.
+- **NINA-Warnungen:** Durchsage und Push, auch nachts.
+- **Frost:** Push, wenn ein Fenster oder eine Tür 15 Minuten offen ist und es draußen unter 2 Grad hat.
+- **Ungewöhnliches:** Push, wenn ein Kontakt zu einer Stunde öffnet, in der er in den letzten 21 Tagen nie geöffnet wurde.
+- **Wäsche:** standardmäßig aus, weil die Automationen „Waschmaschine/Trockner fertig“ das schon melden.
+
+## Ausfallsicherheit
+
+Ist das Gemini-Kontingent erschöpft oder Gemini nicht erreichbar, antwortet der eingebaute Agent von Home Assistant. Grundbefehle wie „Licht im Wohnzimmer an“ gehen also weiter. Nach einem erschöpften Kontingent fragt Jarvis 15 Minuten lang gar nicht erst bei Gemini. Ist die App selbst nicht erreichbar, leitet die Integration den Satz ebenfalls an den lokalen Agenten weiter (Integration 0.5.0, danach Home Assistant neu starten).

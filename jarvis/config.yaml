@@ -1,5 +1,5 @@
 name: Jarvis
-version: "0.6.1"
+version: "0.7.0"
 slug: jarvis
 description: Persönlicher Sprachassistent mit HUD-Dashboard und Google Gemini
 url: https://github.com/MaierTom69/Jarvis-ha
@@ -18,6 +18,8 @@ discovery:
 map:
   - type: homeassistant_config
     read_only: false
+  - type: share
+    read_only: true
 options:
   gemini_api_key: ""
   gemini_model: gemini-3.8-flash
@@ -44,6 +46,19 @@ options:
   briefing_speaker: ""
   briefing_entities: []
   learning_time: "03:30"
+  gemini_daily_limit: 250
+  quiet_hours: "22:00-07:00"
+  butler_max_per_hour: 6
+  butler_speaker: ""
+  butler_push_persons:
+    - maier
+  butler_doorbell_speaker: media_player.kuche
+  butler_doorbell_volume: 60
+  butler_windows: []
+  outdoor_temp_entity: ""
+  family_calendar: calendar.family
+  contracts_file: /share/vertraege/vertragsliste.csv
+  web_search_per_day: 20
 schema:
   gemini_api_key: password
   gemini_model: str
@@ -75,3 +90,18 @@ schema:
   briefing_entities:
     - str
   learning_time: match(^(\d{1,2}:\d{2})?$)?
+  gemini_daily_limit: int(1,100000)?
+  simulate_quota: bool?
+  quiet_hours: str?
+  butler_max_per_hour: int(1,60)?
+  butler_speaker: str?
+  butler_push_persons:
+    - str
+  butler_doorbell_speaker: str?
+  butler_doorbell_volume: int(0,100)?
+  butler_windows:
+    - str
+  outdoor_temp_entity: str?
+  family_calendar: str?
+  contracts_file: str?
+  web_search_per_day: int(0,500)?

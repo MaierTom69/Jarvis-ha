@@ -4,9 +4,12 @@ Kalender, To-do-Listen, Verlauf, Push, Timer und Erinnerungen, Kamera, Briefing,
 und die Wunschliste. Jeder Fehler bringt Lösungsvorschläge mit (Feld "loesungen")."""
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from reminders import fmt_left, parse_when
 
@@ -124,6 +127,106 @@ def format_events(response: dict, names: dict[str, str], today=None) -> list[dic
     return out[:MAX_EVENTS]
 
 
+# ---------- 0.7: Energie, Verträge, Termine (reine Funktionen, getestet) ----------
+def hourly_values(raw) -> dict[int, float]:
+    """{'08:00': 0.15, …} bzw. [{'hour': 8, 'total_price': 30.1}, …] -> {8: 0.15}."""
+    out: dict[int, float] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                out[int(str(k).split(":")[0])] = float(v)
+            except (TypeError, ValueError):
+                pass
+    elif isinstance(raw, list):
+        for item in raw:
+            try:
+                out[int(item["hour"])] = float(item.get("total_price", item.get("price")))
+            except (KeyError, TypeError, ValueError):
+                pass
+    return out
+
+
+def best_window(pv: dict[int, float], prices: dict[int, float], hours: int, load_kw: float,
+                first_hour: int = 0, last_hour: int = 22) -> dict | None:
+    """Günstigstes Zeitfenster für ein Gerät: Netzbezug = Last minus PV, bewertet mit dem Strompreis.
+
+    pv: erwartete PV-Leistung je Stunde (kWh in der Stunde), prices: ct/kWh je Stunde."""
+    hours = max(1, min(int(hours), 12))
+    fallback_price = (sum(prices.values()) / len(prices)) if prices else 30.0
+    best, best_key = None, None
+    for start in range(max(0, first_hour), last_hour - hours + 2):
+        cost = grid = solar = 0.0
+        for h in range(start, start + hours):
+            sun = min(load_kw, max(0.0, pv.get(h, 0.0)))
+            need = load_kw - sun
+            cost += need * prices.get(h, fallback_price)
+            grid += need
+            solar += sun
+        cand = {"start": start, "ende": start + hours, "kosten_ct": round(cost, 1), "netz_kwh": round(grid, 2),
+                "pv_kwh": round(solar, 2), "pv_anteil": round(solar / (load_kw * hours) * 100) if load_kw else 0}
+        # Bei gleichen Kosten das Fenster mit mehr erwarteter Sonne (Reserve, falls die Prognose daneben liegt)
+        margin = sum(pv.get(h, 0.0) for h in range(start, start + hours))
+        key = (round(cost, 1), -margin)
+        if best is None or key < best_key:
+            best, best_key = cand, key
+    return best
+
+
+CONTRACT_FIELDS = ["Kategorie", "Art", "Anbieter", "Beitrag", "Zahlweise", "Fälligkeit", "Beginn", "Laufzeit bis",
+                   "Kündigungsfrist", "Kündbar bis", "Notiz"]  # bewusst ohne Vertragsnummer, Namen und Ordner
+
+
+def _de_date(value: str) -> date | None:
+    try:
+        return datetime.strptime(str(value).strip(), "%d.%m.%Y").date()
+    except ValueError:
+        return None
+
+
+def search_contracts(text: str, query: str | None, today: date, limit: int = 8) -> list[dict]:
+    """Durchsucht die Vertragsliste (CSV mit ';'). Ohne Suchtext: die nächsten Kündigungsfristen."""
+    rows = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=";"))
+    q = (query or "").strip().lower()
+    hits = []
+    for r in rows:
+        hay = " ".join(str(r.get(k) or "") for k in ("Kategorie", "Art", "Anbieter", "Suchbegriffe", "Notiz")).lower()
+        if q and not any(w in hay for w in q.split() if len(w) > 2) and q not in hay:
+            continue
+        item = {k: r.get(k) for k in CONTRACT_FIELDS if (r.get(k) or "").strip()}
+        until = _de_date(r.get("Kündbar bis") or "")
+        if until:
+            item["tage_bis_kuendbar"] = (until - today).days
+        hits.append(item)
+    if not q:
+        hits = [h for h in hits if h.get("tage_bis_kuendbar") is not None and h["tage_bis_kuendbar"] >= 0]
+        hits.sort(key=lambda h: h["tage_bis_kuendbar"])
+    return hits[:limit]
+
+
+def event_times(start: str, end: str | None, now: datetime) -> dict:
+    """Start/Ende für calendar.create_event. 'JJJJ-MM-TT' = ganztägig, sonst ISO-Zeit (Standard 1 Stunde)."""
+    start = str(start or "").strip()
+    if not start:
+        raise ValueError("Beginn fehlt")
+    if len(start) == 10:
+        d0 = date.fromisoformat(start)
+        d1 = date.fromisoformat(str(end)[:10]) if end else d0
+        if d1 < d0:
+            raise ValueError("Ende liegt vor dem Beginn")
+        return {"start_date": d0.isoformat(), "end_date": (d1 + timedelta(days=1)).isoformat()}
+    t0 = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if t0.tzinfo is None:
+        t0 = t0.replace(tzinfo=now.tzinfo)
+    t1 = datetime.fromisoformat(str(end).replace("Z", "+00:00")) if end else t0 + timedelta(hours=1)
+    if t1.tzinfo is None:
+        t1 = t1.replace(tzinfo=now.tzinfo)
+    if t1 <= t0:
+        raise ValueError("Ende liegt vor dem Beginn")
+    if t0 < now - timedelta(hours=1):
+        raise ValueError("Der Termin liegt in der Vergangenheit")
+    return {"start_date_time": t0.isoformat(), "end_date_time": t1.isoformat()}
+
+
 def _obj(props: dict, required: list | None = None) -> dict:
     return {"type": "OBJECT", "properties": props, "required": required or []}
 
@@ -172,6 +275,29 @@ DECLARATIONS = [
      _obj({"query": {"type": "STRING", "description": "Künstler, Titel, Playlist oder Sender"},
            "speaker": {"type": "STRING"},
            "media_type": {"type": "STRING", "enum": sorted(MEDIA_TYPES)}}, ["query"])),
+    ("add_event", "Trägt einen Termin in einen Kalender ein (Standard: Familienkalender). Nur auf ausdrücklichen "
+                  "Wunsch. start als ISO-Zeit (aus der aktuellen Zeit berechnen) oder JJJJ-MM-TT für ganztägig. "
+                  "Danach den eingetragenen Termin mit Wochentag nennen.",
+     _obj({"summary": {"type": "STRING"}, "start": {"type": "STRING"},
+           "end": {"type": "STRING", "description": "Optional, Standard 1 Stunde bzw. ein Tag"},
+           "location": {"type": "STRING"}, "calendar": {"type": "STRING"}}, ["summary", "start"])),
+    ("energy_advice", "Energie-Berater: bestes Zeitfenster für ein Gerät (Waschmaschine, Trockner, Spülmaschine, "
+                      "Auto laden) aus PV-Prognose und Strompreis. Für 'Wann soll ich waschen?'.",
+     _obj({"hours": {"type": "NUMBER", "description": "Laufzeit in Stunden, Standard 2"},
+           "kwh": {"type": "NUMBER", "description": "Verbrauch des Geräts, Standard 1 kWh"},
+           "day": {"type": "STRING", "enum": ["heute", "morgen"]}})),
+    ("web_search", "Sucht im Internet (Google) nach aktuellen Fakten, z. B. Öffnungszeiten, Veranstaltungen, "
+                   "Nachrichten. Nur wenn kein anderes Werkzeug passt; begrenztes Tageskontingent. Quelle nennen.",
+     _obj({"question": {"type": "STRING"}}, ["question"])),
+    ("contracts", "Durchsucht die Vertragsliste des Haushalts (Versicherungen, Strom, Telefon, Renten …): Beitrag, "
+                  "Laufzeit, Kündigungsfrist, kündbar bis. Ohne Suchtext: die nächsten Kündigungsfristen.",
+     _obj({"query": {"type": "STRING", "description": "z. B. Vattenfall, Telekom, Versicherung"}})),
+    ("mail_stats", "Zählt die Mails im GMX-Postfach je Ordner (nur lesend). Offene Aufgaben aus Mails stehen "
+                   "dagegen in der To-do-Liste 'Aufgaben aus Mails'.", None),
+    ("butler_rules", "Zeigt die Regeln des proaktiven Butlers (Klingel, Begrüßung, Warnungen, Frost …) oder schaltet "
+                     "eine an oder aus.",
+     _obj({"rule": {"type": "STRING", "description": "ID oder Name der Regel"},
+           "enabled": {"type": "BOOLEAN"}})),
     ("learn_alias", "Merkt sich einen eigenen Begriff des Nutzers für ein Gerät, z. B. nach einer Korrektur "
                     "('Nein, ich meinte die Stehlampe'). Gilt nur für diese Person.",
      _obj({"term": {"type": "STRING"}, "entity_id": {"type": "STRING"}}, ["term", "entity_id"])),
@@ -192,6 +318,10 @@ class Skills:
         self.scheduler = scheduler
         self.learner = learner
         self.default_camera = (opts.get("camera_entity") or "camera.eingang").strip()
+        self.family_calendar = (opts.get("family_calendar") or "calendar.family").strip()
+        self.contracts_file = Path((opts.get("contracts_file") or "/share/vertraege/vertragsliste.csv").strip())
+        self.web_limit = int(opts.get("web_search_per_day") or 20)
+        self.butler = None  # setzt main.py
         self.briefing_entities = [e for e in (opts.get("briefing_entities") or []) if e]
 
     def names(self, domain: str) -> dict[str, str]:
@@ -391,6 +521,16 @@ class Skills:
         self.brain.on_change()
 
     # ---------- Kamera ----------
+    async def describe_camera(self, eid: str, question: str, prompt_is_full: bool = False) -> str:
+        """Kamerabild an Gemini; liefert die Beschreibung (auch für den Butler)."""
+        from google.genai import types
+        img = await self.ha.camera_image(eid)
+        prompt = question if prompt_is_full else CAMERA_PROMPT.format(q=question)
+        contents = [types.Content(role="user", parts=[types.Part.from_bytes(data=img, mime_type="image/jpeg"),
+                                                     types.Part(text=prompt)])]
+        resp = await self.brain._generate(contents, types.GenerateContentConfig(temperature=0.3))
+        return (resp.text or "").strip()[:800]
+
     async def t_look_at_camera(self, args, result, person):
         cams = self.names("camera")
         eid = resolve_by_name(args.get("camera") or self.default_camera, cams)
@@ -400,13 +540,8 @@ class Skills:
                         not_exposed("die Kamera") if not cams else "")
         if self.ha.states[eid].get("state") == "unavailable":
             return fail("Kamera nicht erreichbar", unavailable_hint(self.ha, eid))
-        from google.genai import types
-        img = await self.ha.camera_image(eid)
-        q = args.get("question") or "Was ist zu sehen?"
-        contents = [types.Content(role="user", parts=[types.Part.from_bytes(data=img, mime_type="image/jpeg"),
-                                                     types.Part(text=CAMERA_PROMPT.format(q=q))])]
-        resp = await self.brain._generate(contents, types.GenerateContentConfig(temperature=0.3))
-        out = {"kamera": self.ha.name(eid), "beschreibung": (resp.text or "").strip()[:800]}
+        out = {"kamera": self.ha.name(eid),
+               "beschreibung": await self.describe_camera(eid, args.get("question") or "Was ist zu sehen?")}
         known = self.ha.states.get("input_text.eingang_erkannte_person")
         if eid.endswith("eingang") and known and self.brain._visible("input_text.eingang_erkannte_person"):
             out["gesichtserkennung"] = known.get("state")
@@ -500,3 +635,137 @@ class Skills:
         self.brain.on_change()
         return {"status": "notiert", "id": w["id"],
                 "hinweis": "Dem Nutzer sagen, dass es auf der Wunschliste im HUD steht, und einen Weg anbieten."}
+
+    # ---------- 0.7: Termin eintragen ----------
+    async def t_add_event(self, args, result, person):
+        cals = self.names("calendar")
+        writable = {e: n for e, n in cals.items()
+                    if int((self.ha.states[e].get("attributes") or {}).get("supported_features") or 0) & 1}
+        wanted = args.get("calendar")
+        eid = resolve_by_name(wanted, writable) if wanted else (
+            self.family_calendar if self.family_calendar in writable else resolve_by_name(None, writable))
+        if not eid:
+            return fail("Kein beschreibbarer Kalender gefunden" + (f" für „{wanted}“" if wanted else ""),
+                        "Beschreibbar: " + (", ".join(writable.values()) or "keiner"),
+                        "Im geteilten iCloud-Kalender braucht das Konto das Recht „kann bearbeiten“.")
+        try:
+            times = event_times(args.get("start"), args.get("end"), self.ha.now())
+        except ValueError as e:
+            return fail(f"Zeit nicht verstanden: {e}", "Beginn als ISO-Zeit oder JJJJ-MM-TT angeben.")
+        data = {"summary": str(args.get("summary", "")).strip()[:120], **times}
+        if not data["summary"]:
+            return fail("Titel fehlt", "Den Termin kurz benennen.")
+        if args.get("location"):
+            data["location"] = str(args["location"])[:120]
+        await self.ha.call_service("calendar", "create_event", eid, data)
+        result["actions"].append({"entity_id": eid, "service": "calendar.create_event"})
+        log.info("Termin eingetragen in %s: %s", eid, data["summary"])
+        start = data.get("start_date_time") or data.get("start_date")
+        dt = datetime.fromisoformat(start if len(start) > 10 else start + "T00:00")
+        when = f"{WOCHENTAGE[dt.weekday()]} {dt:%d.%m.}" + ("" if "start_date" in data else dt.strftime(" %H:%M"))
+        return {"status": "ok", "kalender": cals[eid], "titel": data["summary"], "wann": when,
+                "ganztaegig": "start_date" in data}
+
+    # ---------- 0.7: Energie-Berater ----------
+    async def t_energy_advice(self, args, result, person):
+        day = args.get("day") or "heute"
+        now = self.ha.now()
+        hours = int(round(float(args.get("hours") or 2)))
+        kwh = float(args.get("kwh") or 1.0)
+        today_pv = hourly_values((self.ha.states.get("sensor.prognose_heute") or {}).get("attributes", {})
+                                 .get("hourly_forecast"))
+        price_today = hourly_values((self.ha.states.get("sensor.solar_forecast_gpm_prices_today") or {})
+                                    .get("attributes", {}).get("prices"))
+        if day == "morgen":
+            pv = hourly_values((self.ha.states.get("sensor.prognose_morgen") or {}).get("attributes", {})
+                               .get("hourly_forecast"))
+            hinweis = None
+            if not pv and today_pv:  # Tagesform von heute auf die Prognose für morgen hochrechnen
+                try:
+                    factor = float(self.ha.states["sensor.prognose_morgen"]["state"]) / max(sum(today_pv.values()), 0.01)
+                    pv = {h: v * factor for h, v in today_pv.items()}
+                    hinweis = "Stundenwerte für morgen aus der Tagesprognose geschätzt"
+                except (KeyError, TypeError, ValueError):
+                    pv = {}
+            prices = hourly_values((self.ha.states.get("sensor.solar_forecast_gpm_prices_tomorrow") or {})
+                                   .get("attributes", {}).get("prices")) or price_today
+            first = 6
+        else:
+            pv, prices, first, hinweis = today_pv, price_today, now.hour + (1 if now.minute > 15 else 0), None
+        if not pv and not prices:
+            return fail("Keine PV-Prognose und keine Strompreise lesbar",
+                        "Prüfen, ob Solar Forecast ML und die Preis-Sensoren laufen.")
+        load_kw = kwh / max(hours, 1)
+        best = best_window(pv, prices, hours, load_kw, first_hour=first, last_hour=22)
+        if not best:
+            return fail("Heute passt kein Zeitfenster mehr", "Nach morgen fragen.")
+        flat = len(set(prices.values())) <= 1
+        out = {"tag": day, "start": f"{best['start']:02d}:00", "ende": f"{best['ende'] % 24:02d}:00",
+               "pv_anteil_prozent": best["pv_anteil"], "netzbezug_kwh": best["netz_kwh"],
+               "kosten_ct": best["kosten_ct"], "pv_prognose_kwh": round(sum(pv.values()), 1)}
+        if flat:
+            out["hinweis_preis"] = "Fester Strompreis, entscheidend ist nur die Sonne"
+        if hinweis:
+            out["hinweis"] = hinweis
+        return out
+
+    # ---------- 0.7: Web-Suche ----------
+    async def t_web_search(self, args, result, person):
+        q = str(args.get("question", "")).strip()[:300]
+        if not q:
+            return fail("Frage fehlt", "Die Frage nennen.")
+        quota = getattr(self.brain, "quota", None)
+        if quota is not None and quota.used_today("web") >= self.web_limit:
+            return fail(f"Das Tageslimit von {self.web_limit} Web-Suchen ist erreicht",
+                        "Morgen wieder fragen oder die Option web_search_per_day erhöhen.")
+        from google.genai import types
+        if quota is not None:
+            quota.count("web")
+        cfg = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())], temperature=0.2,
+            system_instruction="Beantworte die Frage knapp auf Deutsch mit aktuellen Fakten aus der Websuche. "
+                               "Standort des Haushalts: Neuötting, Landkreis Altötting, Bayern.")
+        resp = await self.brain._generate([types.Content(role="user", parts=[types.Part(text=q)])], cfg)
+        sources = []
+        try:
+            meta = resp.candidates[0].grounding_metadata
+            for ch in (meta.grounding_chunks or [])[:3]:
+                if ch.web:
+                    sources.append(ch.web.title or ch.web.uri)
+        except (AttributeError, IndexError, TypeError):
+            pass
+        return {"antwort": (resp.text or "").strip()[:1200], "quellen": sources or ["Google-Suche"]}
+
+    # ---------- 0.7: Eigene Daten ----------
+    async def t_contracts(self, args, result, person):
+        try:
+            text = self.contracts_file.read_text(encoding="utf-8-sig")
+        except OSError:
+            return fail("Die Vertragsliste ist nicht lesbar",
+                        f"Der Mac kopiert sie nach {self.contracts_file}; prüfen, ob die Freigabe läuft.")
+        hits = search_contracts(text, args.get("query"), self.ha.now().date())
+        if not hits:
+            return {"treffer": [], "hinweis": "Nichts gefunden" if args.get("query") else "Keine Fristen eingetragen"}
+        return {"treffer": hits, "hinweis": "Zeilen mit 'ZU PRÜFEN' sind unbestätigt."}
+
+    async def t_mail_stats(self, args, result, person):
+        if "gmx_mail_statistik" not in ((await self.ha.services()).get("pyscript") or {}):
+            return fail("Die Mail-Statistik ist nicht verfügbar", "pyscript und gmx_mail.py in Home Assistant prüfen.")
+        resp = await self.ha.call_service("pyscript", "gmx_mail_statistik", None, {}, return_response=True,
+                                          timeout=90)
+        return resp if len(str(resp)) < 4000 else {"hinweis": "gekürzt", "daten": str(resp)[:4000]}
+
+    async def t_butler_rules(self, args, result, person):
+        if self.butler is None:
+            return fail("Der Butler läuft nicht", "Die Jarvis-App neu starten.")
+        wanted = str(args.get("rule") or "").strip().lower()
+        if wanted and args.get("enabled") is not None:
+            rid = next((r["id"] for r in self.butler.describe()["rules"]
+                        if wanted in (r["id"], r["name"].lower()) or wanted in r["name"].lower()), None)
+            if not rid:
+                return fail(f"Regel „{wanted}“ nicht gefunden",
+                            "Regeln: " + ", ".join(r["name"] for r in self.butler.describe()["rules"]))
+            self.butler.set_rule(rid, bool(args["enabled"]))
+        d = self.butler.describe()
+        return {"regeln": [{"id": r["id"], "name": r["name"], "an": r["enabled"]} for r in d["rules"]],
+                "letzte_meldungen": [m["text"] for m in d["recent"][:5]]}
