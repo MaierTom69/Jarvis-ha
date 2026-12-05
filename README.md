@@ -60,6 +60,7 @@ gebaut für den Raspberry Pi 5.
   über Google, Fragen an die Vertragsliste, GMX-Statistik.
 - **Neu (0.7):** Freigaben werden live nachgeladen. Gemini-Zähler im HUD; ohne Gemini antwortet der lokale Agent.
 
+- **Neu (0.7.4):** Durchsagen über Music Assistant kommen nicht mehr doppelt, wenn AirPlay lange zum Anlaufen braucht.
 - **Neu (0.7.3):** Die Frost-Regel sagt ein offenes Fenster zusätzlich über den Lautsprecher an.
 - **Neu (0.7.2):** Die Wunschliste wird nach `/share/jarvis/wuensche.json` gespiegelt und lässt sich per Sprache abfragen.
 
