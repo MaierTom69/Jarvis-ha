@@ -1,11 +1,13 @@
 """Durchsagen: Jarvis spricht über Lautsprecher im Haus (HomePod, Sonos, WiiM … über tts.speak)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 log = logging.getLogger("jarvis.speakers")
 
 MAX_LEN = 400
+MA_TIMEOUT = 45  # Music Assistant antwortet erst, wenn die Durchsage fertig ist (AirPlay braucht bis ~15 s Anlauf)
 
 
 class Speakers:
@@ -59,8 +61,17 @@ class Speakers:
                 await self._announce_ma(eid, message, options, volume)
                 log.info("Durchsage auf %s (Music Assistant): %s", eid, message[:60])
                 return eid
+            except asyncio.TimeoutError:
+                # Keine Antwort heißt nicht Fehler: Die Durchsage läuft meist schon. Kein zweiter Versuch,
+                # sonst kommt sie doppelt.
+                log.warning("Music Assistant hat nach %d s nicht geantwortet, Durchsage läuft vermutlich: %s",
+                            MA_TIMEOUT, message[:60])
+                return eid
             except Exception as err:  # noqa: BLE001
-                log.warning("Durchsage über Music Assistant fehlgeschlagen (%s), versuche tts.speak", err)
+                # Kein Ausweichen auf tts.speak: Dabei spielt Music Assistant den Gong des Players,
+                # und der ist der Einsatzalarmierung vorbehalten.
+                log.warning("Durchsage über Music Assistant fehlgeschlagen: %s", err)
+                raise RuntimeError(f"Durchsage auf {self.ha.name(eid)} fehlgeschlagen: {err}") from err
         data = {"media_player_entity_id": eid, "message": message, "language": self.language, "cache": True}
         if options:
             data["options"] = options
@@ -79,7 +90,7 @@ class Speakers:
         data = {"url": url, "use_pre_announce": False}
         if volume:
             data["announce_volume"] = max(1, min(int(volume), 100))  # nur für die Durchsage, danach wie vorher
-        await self.ha.call_service("music_assistant", "play_announcement", eid, data)
+        await self.ha.call_service("music_assistant", "play_announcement", eid, data, timeout=MA_TIMEOUT)
 
 
 async def log_wake_words(ha):

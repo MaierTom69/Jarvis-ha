@@ -215,8 +215,10 @@ class _FakeHA:
         self.calls.append(("POST", path, body["message"]))
         return {"url": "https://ha.example:8123/api/tts_proxy/x.mp3"}
 
-    async def call_service(self, domain, service, entity_id=None, data=None, return_response=False):
+    async def call_service(self, domain, service, entity_id=None, data=None, return_response=False, timeout=20):
         self.calls.append((domain, service, entity_id, data))
+        if domain == "music_assistant" and getattr(self, "ma_error", None):
+            raise self.ma_error
 
 
 def test_announce_music_assistant_without_chime():
@@ -227,6 +229,28 @@ def test_announce_music_assistant_without_chime():
     assert ha.calls[0] == ("POST", "/tts_get_url", "Dein Timer ist abgelaufen.")
     assert ha.calls[1][:3] == ("music_assistant", "play_announcement", "media_player.homepod")
     assert ha.calls[1][3]["use_pre_announce"] is False
+
+
+def test_announce_ma_timeout_not_repeated():
+    """Music Assistant antwortet zu spät: kein zweiter Versuch über tts.speak (sonst doppelte Durchsage)."""
+    from speakers import Speakers
+    ha = _FakeHA("music_assistant")
+    ha.ma_error = asyncio.TimeoutError()
+    sp = Speakers(ha, {"speakers": ["media_player.homepod"], "default_speaker": "media_player.homepod"})
+    assert asyncio.run(sp.announce("Badfenster offen")) == "media_player.homepod"
+    assert [c[:2] for c in ha.calls if c[0] != "POST"] == [("music_assistant", "play_announcement")]
+
+
+def test_announce_ma_error_no_tts_speak_no_gong():
+    """Fehler bei Music Assistant: kein tts.speak, denn das spielt den Gong (nur für Alarmierungen)."""
+    import pytest
+    from speakers import Speakers
+    ha = _FakeHA("music_assistant")
+    ha.ma_error = RuntimeError("Player nicht erreichbar")
+    sp = Speakers(ha, {"speakers": ["media_player.homepod"], "default_speaker": "media_player.homepod"})
+    with pytest.raises(RuntimeError):
+        asyncio.run(sp.announce("Test"))
+    assert not [c for c in ha.calls if c[0] == "tts"]
 
 
 def test_announce_other_player_uses_tts_speak():
