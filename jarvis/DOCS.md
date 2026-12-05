@@ -112,7 +112,7 @@ Jarvis meldet sich selbst. Die Regeln lassen sich im HUD (Karte „Butler“) od
 - **Klingel:** sagt beim Klingeln sofort, wer vor der Tür steht („An der Tür: ein Paketbote mit Paket“), auf `butler_doorbell_speaker` (Standard Küche) mit `butler_doorbell_volume` (Standard 60 %), auch in der Ruhezeit. Nur wenn das Kamerabild nicht auswertbar ist (Kontingent, Fehler), kommt „Es klingelt an der Haustür“. Die Ansage in der Automation „Türklingel Eingang“ entfällt dafür.
 - **Begrüßung:** erkennt die Gesichtserkennung am Eingang eine Person, die vorher weg war, sagt Jarvis „Willkommen zu Hause“. Nicht in der Ruhezeit.
 - **NINA-Warnungen:** Durchsage und Push, auch nachts.
-- **Frost:** Push, wenn ein Fenster oder eine Tür 15 Minuten offen ist und es draußen unter 2 Grad hat.
+- **Frost:** Durchsage (ab 0.7.3, außer in der Ruhezeit) und Push, wenn ein Fenster oder eine Tür 15 Minuten offen ist und es draußen unter 2 Grad hat.
 - **Ungewöhnliches:** Push, wenn ein Kontakt zu einer Stunde öffnet, in der er in den letzten 21 Tagen nie geöffnet wurde.
 - **Wäsche:** standardmäßig aus, weil die Automationen „Waschmaschine/Trockner fertig“ das schon melden.
 
