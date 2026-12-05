@@ -241,13 +241,16 @@ def test_announce_ma_timeout_not_repeated():
     assert [c[:2] for c in ha.calls if c[0] != "POST"] == [("music_assistant", "play_announcement")]
 
 
-def test_announce_ma_error_falls_back_to_tts_speak():
+def test_announce_ma_error_no_tts_speak_no_gong():
+    """Fehler bei Music Assistant: kein tts.speak, denn das spielt den Gong (nur für Alarmierungen)."""
+    import pytest
     from speakers import Speakers
     ha = _FakeHA("music_assistant")
     ha.ma_error = RuntimeError("Player nicht erreichbar")
     sp = Speakers(ha, {"speakers": ["media_player.homepod"], "default_speaker": "media_player.homepod"})
-    asyncio.run(sp.announce("Test"))
-    assert ha.calls[-1][:2] == ("tts", "speak")
+    with pytest.raises(RuntimeError):
+        asyncio.run(sp.announce("Test"))
+    assert not [c for c in ha.calls if c[0] == "tts"]
 
 
 def test_announce_other_player_uses_tts_speak():

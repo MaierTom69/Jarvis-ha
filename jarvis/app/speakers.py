@@ -68,7 +68,10 @@ class Speakers:
                             MA_TIMEOUT, message[:60])
                 return eid
             except Exception as err:  # noqa: BLE001
-                log.warning("Durchsage über Music Assistant fehlgeschlagen (%s), versuche tts.speak", err)
+                # Kein Ausweichen auf tts.speak: Dabei spielt Music Assistant den Gong des Players,
+                # und der ist der Einsatzalarmierung vorbehalten.
+                log.warning("Durchsage über Music Assistant fehlgeschlagen: %s", err)
+                raise RuntimeError(f"Durchsage auf {self.ha.name(eid)} fehlgeschlagen: {err}") from err
         data = {"media_player_entity_id": eid, "message": message, "language": self.language, "cache": True}
         if options:
             data["options"] = options
