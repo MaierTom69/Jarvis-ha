@@ -300,6 +300,8 @@ def test_butler_frost(tmp_path):
         await b._frost_check()
         await b._frost_check()
         assert len(b.skills.pushed) == 1 and "-4.3 Grad" in b.skills.pushed[0][1]
+        quiet = in_quiet(b.quiet, ha.now())
+        assert len(b.speakers.said) == (0 if quiet else 1)  # tagsüber auch Durchsage
     asyncio.run(run())
 
 

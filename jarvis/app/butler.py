@@ -22,7 +22,7 @@ RULES = {
     "nina": {"name": "NINA-Warnungen", "default": True, "urgent": True,
              "hint": "Neue Warnung: Durchsage und Push, auch in der Ruhezeit."},
     "frost": {"name": "Fenster offen bei Frost", "default": True,
-              "hint": "Push, wenn ein Fenster oder eine Tür länger offen ist und es draußen friert."},
+              "hint": "Durchsage und Push, wenn ein Fenster oder eine Tür länger offen ist und es draußen friert."},
     "ungewoehnlich": {"name": "Tür/Fenster zu ungewohnter Zeit", "default": True,
                       "hint": "Push, wenn ein Kontakt zu einer Stunde öffnet, die es in 3 Wochen nie gab."},
     "waesche": {"name": "Wäsche und Trockner fertig", "default": False,
@@ -335,7 +335,7 @@ class Butler:
                 self.frost_done.add(eid)
                 self._save_frost()
                 await self.deliver("frost", f"{self.ha.name(eid)} ist seit {int(minutes)} Minuten offen, draußen "
-                                            f"hat es {temp:.1f} Grad.", via="push")
+                                            f"hat es {temp:.1f} Grad.", via="both")
 
     def _save_frost(self):
         self.frost_store.items = sorted(self.frost_done)
