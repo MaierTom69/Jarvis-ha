@@ -11,6 +11,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import weather
 from reminders import fmt_left, parse_when
 
 log = logging.getLogger("jarvis.skills")
@@ -227,6 +228,11 @@ def event_times(start: str, end: str | None, now: datetime) -> dict:
     return {"start_date_time": t0.isoformat(), "end_date_time": t1.isoformat()}
 
 
+WEB_FALLBACK = ("Nicht auf die Wunschliste setzen. Stattdessen aus eigenem Wissen antworten und dazusagen, dass es "
+                "nicht tagesaktuell geprüft ist (bei Öffnungszeiten, Preisen, Terminen: vorher nachsehen). "
+                "Fürs Wetter an anderen Orten weather_forecast nutzen.")
+
+
 def _obj(props: dict, required: list | None = None) -> dict:
     return {"type": "OBJECT", "properties": props, "required": required or []}
 
@@ -289,6 +295,11 @@ DECLARATIONS = [
     ("web_search", "Sucht im Internet (Google) nach aktuellen Fakten, z. B. Öffnungszeiten, Veranstaltungen, "
                    "Nachrichten. Nur wenn kein anderes Werkzeug passt; begrenztes Tageskontingent. Quelle nennen.",
      _obj({"question": {"type": "STRING"}}, ["question"])),
+    ("weather_forecast", "Wettervorhersage für einen beliebigen Ort (Reisen, Ausflüge), bis 16 Tage im Voraus. "
+                         "Für das Wetter zu Hause die Wetter-Entität nutzen.",
+     _obj({"place": {"type": "STRING", "description": "Ortsname, z. B. 'Český Krumlov'"},
+           "start": {"type": "STRING", "description": "Erster Tag JJJJ-MM-TT (aus der aktuellen Zeit berechnen)"},
+           "end": {"type": "STRING", "description": "Letzter Tag JJJJ-MM-TT, Standard wie start"}}, ["place"])),
     ("contracts", "Durchsucht die Vertragsliste des Haushalts (Versicherungen, Strom, Telefon, Renten …): Beitrag, "
                   "Laufzeit, Kündigungsfrist, kündbar bis. Ohne Suchtext: die nächsten Kündigungsfristen.",
      _obj({"query": {"type": "STRING", "description": "z. B. Vattenfall, Telekom, Versicherung"}})),
@@ -728,7 +739,7 @@ class Skills:
         if quota is not None and quota.web_blocked():
             return fail("Die Web-Suche steht heute nicht zur Verfügung",
                         "Google lässt die Suche im kostenlosen Gemini-Tarif gerade nicht zu.",
-                        "note_wish aufrufen und dem Nutzer einen anderen Weg nennen (z. B. selbst nachsehen).")
+                        WEB_FALLBACK)
         if quota is not None and quota.used_today("web") >= self.web_limit:
             return fail(f"Das Tageslimit von {self.web_limit} Web-Suchen ist erreicht",
                         "Morgen wieder fragen oder die Option web_search_per_day erhöhen.")
@@ -749,7 +760,7 @@ class Skills:
                 quota.block_web()
             log.warning("Web-Suche abgelehnt (429), für heute gesperrt: %s", str(err)[:120])
             return fail("Die Web-Suche ist im kostenlosen Gemini-Tarif nicht verfügbar oder ausgeschöpft",
-                        "note_wish aufrufen und dem Nutzer einen anderen Weg nennen (z. B. selbst nachsehen).")
+                        WEB_FALLBACK)
         sources = []
         try:
             meta = resp.candidates[0].grounding_metadata
@@ -759,6 +770,33 @@ class Skills:
         except (AttributeError, IndexError, TypeError):
             pass
         return {"antwort": (resp.text or "").strip()[:1200], "quellen": sources or ["Google-Suche"]}
+
+    # ---------- 0.8: Wetter an anderen Orten ----------
+    async def t_weather_forecast(self, args, result, person):
+        place = str(args.get("place", "")).strip()[:80]
+        if not place:
+            return fail("Ort fehlt", "Den Ort nennen.")
+        today = self.ha.now().date()
+        try:
+            start = date.fromisoformat(args["start"]) if args.get("start") else today
+            end = date.fromisoformat(args["end"]) if args.get("end") else start
+        except ValueError:
+            return fail("Datum nicht lesbar", "Datum als JJJJ-MM-TT angeben.")
+        if end < start:
+            start, end = end, start
+        if start > today + timedelta(days=weather.MAX_DAYS - 1):
+            return fail("So weit reicht keine Vorhersage",
+                        f"Vorhersagen gibt es bis {weather.MAX_DAYS} Tage im Voraus; näher am Termin noch einmal fragen.")
+        try:
+            res = await weather.forecast(place, start, end)
+        except Exception as err:  # noqa: BLE001
+            log.warning("Open-Meteo nicht erreichbar: %s", err)
+            return fail("Der Wetterdienst ist gerade nicht erreichbar", "Später noch einmal fragen.")
+        if res.get("error"):
+            return fail(res["error"], "Den Ort genauer nennen, z. B. mit Land.")
+        if not res["tage"]:
+            return fail("Für diesen Zeitraum gibt es keine Vorhersage", "Einen näheren Zeitraum wählen.")
+        return res
 
     # ---------- 0.7: Eigene Daten ----------
     async def t_contracts(self, args, result, person):

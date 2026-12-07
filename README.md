@@ -64,6 +64,8 @@ gebaut für den Raspberry Pi 5.
 - **Neu (0.7.3):** Die Frost-Regel sagt ein offenes Fenster zusätzlich über den Lautsprecher an.
 - **Neu (0.7.2):** Die Wunschliste wird nach `/share/jarvis/wuensche.json` gespiegelt und lässt sich per Sprache abfragen.
 
+- **Neu (0.8):** Wettervorhersage für beliebige Orte (Open-Meteo, ohne Schlüssel). Empfehlungen und Allgemeinwissen beantwortet Jarvis aus eigenem Wissen statt über die Web-Suche, und er kann erklären, wie er aufgebaut ist.
+
 ## Installation auf dem Raspberry Pi (lokales Add-on)
 
 1. In Home Assistant das Add-on **Samba share** oder **Advanced SSH & Web Terminal** installieren.
