@@ -119,3 +119,9 @@ Jarvis meldet sich selbst. Die Regeln lassen sich im HUD (Karte „Butler“) od
 ## Ausfallsicherheit
 
 Ist das Gemini-Kontingent erschöpft oder Gemini nicht erreichbar, antwortet der eingebaute Agent von Home Assistant. Grundbefehle wie „Licht im Wohnzimmer an“ gehen also weiter. Nach einem erschöpften Kontingent fragt Jarvis 15 Minuten lang gar nicht erst bei Gemini. Ist die App selbst nicht erreichbar, leitet die Integration den Satz ebenfalls an den lokalen Agenten weiter (Integration 0.5.0, danach Home Assistant neu starten).
+
+## Wissen und Wetter (ab 0.8)
+
+- Empfehlungen und Allgemeinwissen (Restaurants, Serien, Erklärungen) beantwortet Jarvis aus dem Wissen von Gemini, mit dem Hinweis „nicht tagesaktuell geprüft“, wenn sich etwas ändern kann. Solche Fragen landen nicht mehr auf der Wunschliste.
+- Die Google-Websuche gibt es im kostenlosen Gemini-Tarif nicht. Scheitert sie, antwortet Jarvis trotzdem.
+- Werkzeug `weather_forecast`: Vorhersage für jeden Ort bis 16 Tage über Open-Meteo (kostenlos, ohne Schlüssel). An Open-Meteo gehen nur Ortsname und Koordinaten.
