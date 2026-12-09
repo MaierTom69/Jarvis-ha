@@ -317,7 +317,7 @@ DECLARATIONS = [
           ["path"])),
     ("draft_email", "Legt eine neue Mail als ENTWURF im GMX-Postfach ab (Ordner Entwürfe), optional mit Dokumenten "
                     "als Anhang. Sendet nie; der Nutzer prüft und sendet selbst. Empfänger nur aus Unterlagen, "
-                    "Vertragsliste oder vom Nutzer genannt, nie raten.",
+                    "Vertragsliste oder vom Nutzer genannt, nie raten. Beträge vorher mit read_document prüfen.",
      _obj({"to": {"type": "STRING", "description": "Mailadresse des Empfängers"},
            "subject": {"type": "STRING"},
            "text": {"type": "STRING", "description": "Vollständiger Mailtext mit Anrede und Gruß"},
@@ -855,8 +855,9 @@ class Skills:
                         "Andere Stichworte versuchen (Absender, Art des Dokuments, Jahr).",
                         "Fehlt das Dokument, kann der Nutzer es scannen und in die iCloud-Ablage legen.")
         return {"treffer": hits, "stand_index": self.documents.stand,
-                "hinweis": "Zum Prüfen von Inhalten read_document nutzen. Beträge aus Scans vor dem Weitergeben "
-                           "mit dem Dokumenttext abgleichen."}
+                "hinweis": "betraege sind automatisch erkannt und können falsch zugeordnet sein (Scans werden "
+                           "spaltenweise gelesen). Vor einer Mail oder verbindlichen Aussage den Betrag mit "
+                           "read_document im Text prüfen; MwSt-Anteile sind nicht der Rechnungsbetrag."}
 
     async def t_read_document(self, args, result, person):
         if err := self._docs_ready():
