@@ -29,7 +29,9 @@ STOP = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einer
         "dokument", "dokumente", "unterlagen", "datei"}
 AMOUNT_KEYS = ("rechnungsbetrag", "gesamtbetrag", "endbetrag", "zu zahlen", "zahlbetrag", "summe", "gesamt",
                "betrag", "total")
-AMOUNT_RE = re.compile(r"(-?\d{1,3}(?:[.\s]\d{3})*[.,]\d{2}|-?\d+[.,]\d{2})\s*(?:€|eur\b|euro\b)?", re.I)
+AMOUNT_RE = re.compile(r"(?<![\d.,])(-?\d{1,3}(?:[.\s]\d{3})*[.,]\d{2}|-?\d+[.,]\d{2})(?![\d.,]?\d)\s*(?:€|eur\b|euro\b)?",
+                       re.I)
+TAX_RE = re.compile(r"(?i)mwst|mehrwertsteuer|ust\b|umsatzsteuer|\bsteuer\b|enthalten|\d\s?%")
 MAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 REDACT = [
     (re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b"), "[IBAN entfernt]"),
@@ -100,25 +102,50 @@ def redact(text: str) -> str:
     return text
 
 
+def _num(val: str) -> float | None:
+    v = val.replace(" ", "")
+    if re.search(r"[.,]\d{2}$", v):
+        v = re.sub(r"[.,]", "", v[:-3]) + "." + v[-2:]
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
 def amounts(text: str, limit: int = 3) -> list[str]:
-    """Beträge aus Zeilen wie 'Rechnungsbetrag 2000.00 EUR' (die Zeile oder die nächste)."""
+    """Beträge mit Bezeichnung, z. B. 'Rechnungsbetrag: 2000.00 €'. Steuerzeilen ('19 % MwSt … enthalten') zählen
+    nicht. Weil die Texterkennung Spalten getrennt liest (erst alle Bezeichnungen, dann alle Beträge), kommt
+    zusätzlich der größte Betrag im Dokument dazu; bei Rechnungen ist das meist die Summe."""
     lines = text.splitlines()
     found = []
+
+    def tax(line):
+        return bool(TAX_RE.search(line))
+
     for i, line in enumerate(lines):
         low = line.lower()
-        if not any(k in low for k in AMOUNT_KEYS):
+        if tax(line) or not any(k in low for k in AMOUNT_KEYS):
             continue
         for cand in (line, lines[i + 1] if i + 1 < len(lines) else ""):
+            if tax(cand):
+                continue
             m = AMOUNT_RE.findall(cand)
             if m:
                 val = m[-1].replace(" ", "")
-                label = line.strip()[:40]
+                label = re.sub(r"\s+", " ", line.strip())[:40]
                 entry = f"{label}: {val} €" if label and val not in label else f"{val} €"
                 if entry not in found:
                     found.append(entry)
                 break
         if len(found) >= limit:
             break
+    values = [(n, v) for line in lines if not tax(line) for v in AMOUNT_RE.findall(line)
+              if (n := _num(v)) is not None and n > 0]
+    if values:
+        n, v = max(values)
+        entry = f"größter Betrag im Dokument: {v.replace(' ', '')} €"
+        if not any(v.replace(" ", "") in f for f in found):
+            found.append(entry)
     return found
 
 

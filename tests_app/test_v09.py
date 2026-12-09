@@ -127,3 +127,13 @@ def test_declarations():
     names = {n for n, _, _ in DECLARATIONS}
     assert {"search_documents", "read_document", "draft_email"} <= names
     assert documents.READ_CHUNK <= 8000
+
+
+def test_amounts_column_layout_and_tax():
+    """Texterkennung liest Spalten getrennt: hinter 'Rechnungsbetrag' steht die MwSt-Zeile, die Summe kommt später."""
+    text = ("Fassung:\nabzügl. Rabatt\nRechnungsbetrag\nIm obigen Betrag sind 19% Mwst - 319.33 EUR enthalten\n"
+            "Lieferung am 18.11.2026\n419.00 EUR\n909.00 EUR\n-237.00 EUR\n2000.00 EUR\n")
+    out = amounts(text)
+    assert not any("319.33" in a for a in out)
+    assert any("2000.00" in a for a in out)
+    assert not any("18.11" in a for a in out)
