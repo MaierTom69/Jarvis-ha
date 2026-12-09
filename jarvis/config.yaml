@@ -1,5 +1,5 @@
 name: Jarvis
-version: "0.8.0"
+version: "0.9.0"
 slug: jarvis
 description: Persönlicher Sprachassistent mit HUD-Dashboard und Google Gemini
 url: https://github.com/MaierTom69/Jarvis-ha
@@ -60,6 +60,8 @@ options:
   contracts_file: /share/vertraege/vertragsliste.csv
   web_search_per_day: 20
   wishes_export: /share/jarvis/wuensche.json
+  documents_dir: /share/jarvis/dokumente
+  drafts_dir: /share/gmx_entwuerfe
 schema:
   gemini_api_key: password
   gemini_model: str
@@ -107,3 +109,5 @@ schema:
   contracts_file: str?
   web_search_per_day: int(0,500)?
   wishes_export: str?
+  documents_dir: str?
+  drafts_dir: str?
