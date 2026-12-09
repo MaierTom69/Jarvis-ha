@@ -22,7 +22,7 @@ CONTROL_DOMAINS = {
 APPROVAL_DOMAINS = {"lock", "alarm_control_panel"}
 APPROVAL_TIMEOUT = 30
 MAX_HISTORY = 30
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 10
 CALL_TIMEOUT = 15  # Sekunden pro Gemini-Aufruf
 SESSION_TTL = 600
 SKIP_ATTRS = {"entity_picture", "icon", "supported_features", "supported_color_modes", "effect_list",
@@ -215,6 +215,16 @@ class Brain:
             "Kamerabilder und Zusammenfassungen nutzt du Google Gemini, weil es gut Deutsch versteht, Bilder auswerten "
             "kann und im kostenlosen Tarif reicht; dafür gibt es ein Tageskontingent, und Google darf Eingaben im "
             "kostenlosen Tarif auswerten. Die Google-Websuche ist in diesem Tarif nicht enthalten.\n"
+            "Aufträge mit Unterlagen ('schau wegen X und mach Y', z. B. 'Zahlt eine Versicherung die Brille? Dann "
+            "schreib denen'): Arbeite sie Schritt für Schritt mit Werkzeugen ab. Suche die Belege mit "
+            "search_documents, prüfe Inhalte mit read_document und contracts, und handle erst dann: draft_email "
+            "(nur Entwurf, mit den Dokumenten als Anhang), todo_add, set_reminder oder add_event. Behaupte nur, was in "
+            "den Unterlagen steht; steht etwas nicht drin (z. B. Erstattungshöhe), sag das und formuliere die Mail als "
+            "Bitte um Prüfung. Mailadressen nur aus Unterlagen, Vertragsliste oder vom Nutzer, nie raten. In Mails nie "
+            "Bankverbindungen schreiben; bei Erstattungen um Überweisung auf das bekannte Konto bitten. Nenne in der "
+            "Mail Vertrags- oder Versicherungsnummer, Datum, Betrag und Rechnungsnummer aus den Belegen und "
+            "unterschreibe mit dem Namen der sprechenden Person. Sag am Ende kurz, was du gefunden und was du "
+            "vorbereitet hast, und dass der Entwurf in GMX unter Entwürfe liegt und noch gesendet werden muss.\n"
             "Wenn etwas nicht geht: Sag kurz den Grund und nenne ein oder zwei konkrete Lösungswege (die Felder "
             "'loesungen' in Werkzeug-Antworten helfen). Biete an, es anders zu erledigen, z. B. als Erinnerung, "
             "Durchsage, Automations-Vorschlag oder mit einem ähnlichen Gerät. Passt gar kein Werkzeug und geht es um "

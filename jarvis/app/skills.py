@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import weather
+from documents import MAIL_RE, Documents
 from reminders import fmt_left, parse_when
 
 log = logging.getLogger("jarvis.skills")
@@ -303,6 +304,28 @@ DECLARATIONS = [
     ("contracts", "Durchsucht die Vertragsliste des Haushalts (Versicherungen, Strom, Telefon, Renten …): Beitrag, "
                   "Laufzeit, Kündigungsfrist, kündbar bis. Ohne Suchtext: die nächsten Kündigungsfristen.",
      _obj({"query": {"type": "STRING", "description": "z. B. Vattenfall, Telekom, Versicherung"}})),
+    ("search_documents", "Durchsucht die Unterlagen des Haushalts (Rechnungen, Verträge, Versicherungen, Bescheide, "
+                         "Gesundheit, Haus, Beruf …), auch eingescannte Briefe. Unscharf: Hörfehler bei Namen sind "
+                         "kein Problem. Liefert Pfad, Datum, gefundene Beträge, Mailadressen und einen Auszug.",
+     _obj({"query": {"type": "STRING", "description": "Stichworte, z. B. 'Brille Rechnung' oder 'VKB Sehhilfen'"},
+           "folder": {"type": "STRING", "description": "Optional Bereich, z. B. 'Versicherungen', 'Gesundheit', "
+                                                       "'Rechnungen', 'Steuer'"}}, ["query"])),
+    ("read_document", "Liest den Text eines Dokuments aus search_documents (abschnittsweise, Bankdaten geschwärzt). "
+                      "Für Fragen wie 'Was deckt die Versicherung ab?' oder 'Wie hoch war der Betrag?'.",
+     _obj({"path": {"type": "STRING", "description": "pfad aus search_documents"},
+           "offset": {"type": "INTEGER", "description": "weiter_ab aus der letzten Antwort, sonst weglassen"}},
+          ["path"])),
+    ("draft_email", "Legt eine neue Mail als ENTWURF im GMX-Postfach ab (Ordner Entwürfe), optional mit Dokumenten "
+                    "als Anhang. Sendet nie; der Nutzer prüft und sendet selbst. Empfänger nur aus Unterlagen, "
+                    "Vertragsliste oder vom Nutzer genannt, nie raten.",
+     _obj({"to": {"type": "STRING", "description": "Mailadresse des Empfängers"},
+           "subject": {"type": "STRING"},
+           "text": {"type": "STRING", "description": "Vollständiger Mailtext mit Anrede und Gruß"},
+           "attachments": {"type": "ARRAY", "items": {"type": "STRING"},
+                           "description": "pfad-Werte aus search_documents"},
+           "address_confirmed": {"type": "BOOLEAN",
+                                 "description": "Nur true, wenn der Nutzer die Adresse selbst genannt oder bestätigt hat"}},
+          ["to", "subject", "text"])),
     ("mail_stats", "Zählt die Mails im GMX-Postfach je Ordner (nur lesend). Offene Aufgaben aus Mails stehen "
                    "dagegen in der To-do-Liste 'Aufgaben aus Mails'.", None),
     ("butler_rules", "Zeigt die Regeln des proaktiven Butlers (Klingel, Begrüßung, Warnungen, Frost …) oder schaltet "
@@ -334,6 +357,8 @@ class Skills:
         self.family_calendar = (opts.get("family_calendar") or "calendar.family").strip()
         self.contracts_file = Path((opts.get("contracts_file") or "/share/vertraege/vertragsliste.csv").strip())
         self.web_limit = int(opts.get("web_search_per_day") or 20)
+        self.documents = Documents((opts.get("documents_dir") or "/share/jarvis/dokumente").strip(),
+                                   (opts.get("drafts_dir") or "/share/gmx_entwuerfe").strip())
         self.butler = None  # setzt main.py
         self.briefing_entities = [e for e in (opts.get("briefing_entities") or []) if e]
 
@@ -809,6 +834,84 @@ class Skills:
         if not hits:
             return {"treffer": [], "hinweis": "Nichts gefunden" if args.get("query") else "Keine Fristen eingetragen"}
         return {"treffer": hits, "hinweis": "Zeilen mit 'ZU PRÜFEN' sind unbestätigt."}
+
+    # ---------- 0.9: Unterlagen ----------
+    def _docs_ready(self):
+        if self.documents.load() and self.documents.docs:
+            return None
+        return fail("Die Unterlagen sind noch nicht verfügbar",
+                    f"Der Mac spiegelt die iCloud-Ablage nach {self.documents.base}; prüfen, ob er läuft und die "
+                    "Freigabe eingehängt ist (Log: ~/Library/Logs/gmx_anhaenge.log).")
+
+    async def t_search_documents(self, args, result, person):
+        if err := self._docs_ready():
+            return err
+        q = str(args.get("query") or "").strip()[:200]
+        hits = self.documents.search(q, args.get("folder"))
+        if not hits and args.get("folder"):
+            hits = self.documents.search(q)
+        if not hits:
+            return fail(f"Keine Unterlagen zu „{q}“ gefunden",
+                        "Andere Stichworte versuchen (Absender, Art des Dokuments, Jahr).",
+                        "Fehlt das Dokument, kann der Nutzer es scannen und in die iCloud-Ablage legen.")
+        return {"treffer": hits, "stand_index": self.documents.stand,
+                "hinweis": "Zum Prüfen von Inhalten read_document nutzen. Beträge aus Scans vor dem Weitergeben "
+                           "mit dem Dokumenttext abgleichen."}
+
+    async def t_read_document(self, args, result, person):
+        if err := self._docs_ready():
+            return err
+        out = self.documents.read(args.get("path", ""), args.get("offset") or 0)
+        if out is None:
+            return fail("Dokument nicht gefunden", "Erst search_documents aufrufen und den pfad übernehmen.")
+        return out
+
+    def _known_address(self, addr: str) -> bool:
+        addr = addr.lower()
+        if addr in self.documents.known_addresses():
+            return True
+        try:
+            text = self.contracts_file.read_text(encoding="utf-8-sig")
+        except OSError:
+            text = ""
+        return addr in {m.lower() for m in MAIL_RE.findall(text)}
+
+    async def t_draft_email(self, args, result, person):
+        to = str(args.get("to") or "").strip()
+        subject = str(args.get("subject") or "").strip()[:200]
+        text = str(args.get("text") or "").strip()
+        if not MAIL_RE.fullmatch(to):
+            return fail("Keine gültige Empfängeradresse",
+                        "Die Adresse in den Unterlagen suchen (search_documents, Feld mail_adressen) oder den "
+                        "Nutzer danach fragen.")
+        if not subject or not text:
+            return fail("Betreff oder Text fehlt", "Beides angeben.")
+        self.documents.load()
+        if not args.get("address_confirmed") and not self._known_address(to):
+            return fail(f"Die Adresse {to} steht in keiner Unterlage und nicht in der Vertragsliste",
+                        "Den Nutzer fragen, ob die Adresse stimmt, und dann mit address_confirmed=true erneut "
+                        "aufrufen. Nie eine Adresse raten.")
+        if "gmx_mail_entwurf" not in ((await self.ha.services()).get("pyscript") or {}):
+            return fail("Mail-Entwürfe sind nicht verfügbar", "pyscript und gmx_mail.py in Home Assistant prüfen.")
+        files = []
+        for pth in (args.get("attachments") or [])[:5]:
+            try:
+                files.append(str(self.documents.attachment(pth)))
+            except FileNotFoundError as err:
+                return fail(str(err), "Den pfad aus search_documents übernehmen.",
+                            "Der Mac spiegelt neue Dateien etwa alle 15 Minuten.")
+        resp = await self.ha.call_service("pyscript", "gmx_mail_entwurf", None,
+                                          {"an": to, "betreff": subject, "text": text, "anhaenge": files},
+                                          return_response=True, timeout=90)
+        if not isinstance(resp, dict) or resp.get("fehler") or not resp.get("ok"):
+            return fail("Der Entwurf konnte nicht angelegt werden: " + str((resp or {}).get("fehler", resp))[:200],
+                        "Später noch einmal versuchen; Log von pyscript prüfen.")
+        result["actions"].append({"entity_id": "pyscript.gmx_mail_entwurf", "service": "pyscript.gmx_mail_entwurf"})
+        log.info("Mail-Entwurf an %s angelegt: %s (%d Anhänge)", to, subject, len(files))
+        return {"status": "Entwurf angelegt, nicht gesendet", "ordner": resp.get("ordner"), "an": to,
+                "betreff": subject, "anhaenge": [a.get("datei") for a in resp.get("anhaenge") or []],
+                "hinweis": "Dem Nutzer sagen, dass der Entwurf im GMX-Ordner Entwürfe liegt und er ihn prüfen und "
+                           "selbst senden muss."}
 
     async def t_mail_stats(self, args, result, person):
         if "gmx_mail_statistik" not in ((await self.ha.services()).get("pyscript") or {}):

@@ -125,3 +125,25 @@ Ist das Gemini-Kontingent erschöpft oder Gemini nicht erreichbar, antwortet der
 - Empfehlungen und Allgemeinwissen (Restaurants, Serien, Erklärungen) beantwortet Jarvis aus dem Wissen von Gemini, mit dem Hinweis „nicht tagesaktuell geprüft“, wenn sich etwas ändern kann. Solche Fragen landen nicht mehr auf der Wunschliste.
 - Die Google-Websuche gibt es im kostenlosen Gemini-Tarif nicht. Scheitert sie, antwortet Jarvis trotzdem.
 - Werkzeug `weather_forecast`: Vorhersage für jeden Ort bis 16 Tage über Open-Meteo (kostenlos, ohne Schlüssel). An Open-Meteo gehen nur Ortsname und Koordinaten.
+
+## Unterlagen und Aufträge (ab 0.9)
+
+Ein Mac-Programm (`dokumente_index`, im Repo claude-ha unter `mail/mac/`) spiegelt die Ablage
+„Dokumente/NN …“ aus der iCloud nach `/share/jarvis/dokumente/dateien/` und schreibt
+`/share/jarvis/dokumente/index.json` mit dem Text jedes Dokuments. Eingescannte Briefe werden dabei per
+Texterkennung von macOS gelesen (einmal je Datei).
+
+Werkzeuge:
+- `search_documents`: unscharfe Suche, auch bei Hörfehlern in Namen.
+  Liefert Pfad, Datum, erkannte Beträge, Mailadressen und einen Auszug.
+- `read_document`: Text abschnittsweise lesen. IBAN, BIC, Kontonummern, Steuer-ID und Kartennummern werden
+  vorher geschwärzt.
+- `draft_email`: neue Mail als Entwurf in GMX (Ordner Entwürfe), mit Dokumenten als Anhang. Jarvis sendet nie.
+  Empfänger müssen in den Unterlagen oder der Vertragsliste stehen oder vom Nutzer bestätigt sein.
+
+Damit erledigt Jarvis Aufträge wie „Schau, ob eine Versicherung die Brille zahlt, und schreib denen“:
+suchen, prüfen, Entwurf mit Rechnung anlegen. Optionen: `documents_dir`, `drafts_dir`.
+
+Hinweis Datenschutz: An Gemini gehen nur die Auszüge und Abschnitte, die Jarvis für die Frage liest. Im
+kostenlosen Gemini-Tarif darf Google Eingaben auswerten.
+
